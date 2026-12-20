@@ -2281,7 +2281,7 @@ static __xdata uint16_t id_at;              // up10 when it went
 
 static uint8_t tot_up(void) { uint8_t tt = tots[cfg.tot]; return tt && secs(&t_tx) >= tt; }   // TX TIMEOUT reached
 
-static uint8_t id_tone(uint8_t v) __reentrant   // REG_70's high byte (0xD0: tone 1 on at gain 0x50, as DTMF's; 0 off) | dots long. 1: PTT or TX TIMEOUT cut it
+static uint8_t id_tone(uint8_t v) __reentrant   // REG_70's high byte (0xC0: tone 1 on at gain 0x40, stock's tone burst's; 0 off) | dots long. 1: PTT or TX TIMEOUT cut it
 {
     bk_write(0x70, (uint16_t)(v & 0xF0) << 8);
     stamp(&t_dt);                           // DTMF send's: no touch-tone meanwhile
@@ -2301,11 +2301,11 @@ static uint8_t call_id(void) __reentrant    // PTT let go: the ID if it's due; 1
     if (id_sent && (uint16_t)(up10 - id_at) < 60 || m != 1 && m != 4 || !name_read(CALL_ADDR, p)) return 0;   // 2M and 70CM: the ham bands
     draw_bottom(buf, P_HI);
     bk_write(0x71, TONE_HZ(800));
-    bk_write(0x50, 0xBB20);                 // the mic muted
+    bk_write(0x30, 0xC3FA);                 // the mic off, the tone not muted with it (bk_dtmf_tx)
     for (; *p; p++) {
         for (i = 0; abc[i] && abc[i] != *p; i++) ;
         for (m = morse[i]; m > 1; m >>= 1)
-            if (id_tone(m & 1 ? 0xD3 : 0xD1) || id_tone(1)) goto cut;
+            if (id_tone(m & 1 ? 0xC3 : 0xC1) || id_tone(1)) goto cut;
         if (id_tone(i ? 2 : 4)) goto cut;   // 3 dots between letters, 7 between words
     }
     id_sent = 1; id_at = up10;
@@ -2360,8 +2360,9 @@ static void ptt(void) __reentrant
         tot_warned = 1;                     // 10 s before the timeout cuts you off
         BEEP(1800, 120);
     } else if (tx && (want == 2 || tot_up())) {
+        bk_dtmf_tx(0xFF);                   // a DTMF tone off: not under the ID, nor after the carrier
         if (want == 2 && call_id()) { bk_dtmf_tx(0xFF); return; }   // the ID, still keyed; PTT again during it: talking, tone off
-        bk_dtmf_tx(0xFF);                   // a DTMF tone off with the carrier
+        bk_dtmf_tx(0xFF);                   // the ID's tone off
         dtmf_n = 0;
         vox_arm = vox_tx = 0;
         tx = radio_tx(0);

@@ -232,13 +232,20 @@ def dtmf_words(d):                         # REG_71, REG_72 for DTMF digit d (0-
 def dtmf_sent(cpu, since):                 # the digits put on the air: a REG_70 tone-on after REG_71/72
     out, w = [], cpu.bk.writes[since:]
     for i, (r, v) in enumerate(w):
-        if r == 0x70 and v == 0xD0D8:
+        if r == 0x70 and v == 0xA0A0:
             pair = [x for x in w[:i] if x[0] in (0x71, 0x72)][-2:]
             out.append(next(d for d in (*range(10), 14, 15) if dtmf_words(d) == (pair[0][1], pair[1][1])))
     return out
 
 
-def test_dtmf_send(cpu):                   # keys held with PTT or PTT-B send their tone, mic muted; MENU 1-8 a stored code
+def tone_off_before_rx(cpu, since):        # a tone cut by the unkey: the mic back on while still transmitting, then the receiver, for good
+    w30 = [v for r, v in cpu.bk.writes[since:] if r == 0x30]
+    rx = w30[w30.index(0xC3FA) + 1:]
+    while rx[:1] == [0xC1FE]: del rx[0]     # dtmf_send's tone off and ptt()'s, both before the carrier drops
+    assert rx and 0xC1FE not in rx and rx[-1] == 0xBFF1 and cpu.bk.regs[0x70] == 0, [hex(v) for v in w30]
+
+
+def test_dtmf_send(cpu):                   # keys held with PTT or PTT-B send their tone, the mic off; MENU 1-8 a stored code
     ee = eeprom()
     ee[0x1830:0x1837] = bytes([14, 7, 3, 0xFF, 0xFF, 0xFF, 0xFF])   # code 1: *73
     ee[0x1860:0x1867] = bytes(7)            # code 4: seven 0s, a factory radio's blank
@@ -250,10 +257,11 @@ def test_dtmf_send(cpu):                   # keys held with PTT or PTT-B send th
     for k in ('3', '#', '5'):
         cpu.key = ('PTT', k)
         cpu.run(300_000)
-        assert cpu.bk.regs[0x70] == 0xD0D8 and cpu.bk.regs[0x50] == 0xBB20, (k, hex(cpu.bk.regs[0x70]))
+        r = cpu.bk.regs                     # on the air: REG_50 bit 15 would mute the tones with the mic, so the mic's converter is off instead (REG_30 bit 2)
+        assert r[0x70] == 0xA0A0 and r[0x30] == 0xC3FA and r[0x50] == 0x3B20, (k, hex(r[0x70]), hex(r[0x30]), hex(r[0x50]))
         cpu.key = 'PTT'
         cpu.run(300_000)
-        assert cpu.bk.regs[0x70] == 0 and cpu.bk.regs[0x50] == 0x3B20, (k, 'tone stuck on')
+        assert r[0x70] == 0 and r[0x30] == 0xC1FE and r[0x50] == 0x3B20, (k, 'tone stuck on, or the mic left off')
     assert dtmf_sent(cpu, n) == [3, 15, 5], dtmf_sent(cpu, n)
     cpu.key = 'PTT'
     assert 'DTMF 3#5' in remote_texts(cpu), remote_texts(cpu)
@@ -273,9 +281,23 @@ def test_dtmf_send(cpu):                   # keys held with PTT or PTT-B send th
     n = len(cpu.bk.writes)
     cpu.key = ('SIDE1', '9')
     cpu.run(300_000)
-    cpu.key = None
-    cpu.run(2_000_000)
+    cpu.key = None                          # both let go at once, the tone still on: off with the carrier, and
+    cpu.run(2_000_000)                      # nothing puts REG_30 back to transmit once the radio is receiving
     assert dtmf_sent(cpu, n) == [9], dtmf_sent(cpu, n)
+    tone_off_before_rx(cpu, n)
+    cpu.key = 'PTT'                         # TX TIMEOUT with a digit held: the same
+    cpu.run(800_000)
+    n = len(cpu.bk.writes)
+    cpu.key = ('PTT', '5')
+    cpu.run(300_000)
+    t = symbol(FW, '_t_tx')
+    poke16(cpu, t, peek16(cpu, t) - 121 * 200)
+    cpu.run(2_000_000)
+    assert not pins(cpu)['TXV'], 'TX TIMEOUT ignored'
+    tone_off_before_rx(cpu, n)
+    cpu.key = None
+    cpu.run(300_000)
+    tone_off_before_rx(cpu, n)
 
 
 def test_dtmf_codes(cpu):                  # DTMF CODES: type a code, V/M deletes a digit, MENU saves it as stock stores it
@@ -319,16 +341,18 @@ class Stamped(list):                       # BK4819 writes with the tick each wa
 def morse_sent(cpu, since, until=None):                # CALL ID's Morse from REG_70's tone 1 alone on and off, 20 WPM: a dot 12 ticks
     near = lambda d, n: n <= d <= n + 6    # the emulator's bit-banged writes run ~25x slow: a few ticks late
     w, t = cpu.bk.writes, cpu.bk.writes.t
-    edges = [(t[i], v == 0xD000) for i in range(since, until or len(w)) for r, v in [w[i]]
-             if r == 0x70 and v in (0xD000, 0)]
+    edges = [(t[i], v == 0xC000, i) for i in range(since, until or len(w)) for r, v in [w[i]]
+             if r == 0x70 and v in (0xC000, 0)]
+    last = lambda reg, i: next((v for r, v in reversed(w[:i]) if r == reg), None)   # reg as it stood at write i
     out, sym, last_off, on = '', '', None, None
-    for tick, up in edges:
+    for tick, up, i in edges:
         if up and on is None:
             if last_off is not None:
                 gap = (tick - last_off) & 0xFFFF
                 assert near(gap, 12) or near(gap, 36) or near(gap, 84), 'gap of %d ticks' % gap
                 if gap > 24: out += MORSE[sym] + (' ' if gap > 60 else ''); sym = ''
-            assert cpu.bk.regs.get(0x71) == 800 * 1032444 // 100000 and (0x50, 0xBB20) in w[since:], 'not 800 Hz, mic on'
+            assert cpu.bk.regs.get(0x71) == 800 * 1032444 // 100000, 'not 800 Hz'
+            assert last(0x30, i) == 0xC3FA and last(0x50, i) == 0x3B20, 'the mic on, or the tone muted with it'
             on = tick
         elif not up and on is not None:
             d = (tick - on) & 0xFFFF
@@ -383,7 +407,7 @@ def test_call_id(cpu):                     # CALL ID: typed in CH NAME's editor;
     assert b'ID N0CALL/4' in bytes(cpu.uart_out), 'ID not on the screen'
     assert not pins(cpu)['TXV'] and cpu.bk.regs[0x70] == 0, 'still keyed, or the tone on'
     w = cpu.bk.writes[n:]
-    assert w.index((0x51, 0x903E)) > max(i for i, x in enumerate(w) if x == (0x70, 0xD000)), 'tail tone before the ID'
+    assert w.index((0x51, 0x903E)) > max(i for i, x in enumerate(w) if x == (0x70, 0xC000)), 'tail tone before the ID'
     n = len(cpu.bk.writes)
     ptt_tap(cpu)                           # again within 10 minutes: nothing
     assert morse_sent(cpu, n) == '', 'ID again within 10 minutes'
@@ -420,21 +444,43 @@ def test_call_id_wrap(cpu):                # CALL ID: up10 wrapping (7.5 days on
     assert morse_sent(cpu, n) == 'E', 'no ID after up10 wrapped'
 
 
+def test_call_id_after_dtmf(cpu):          # a touch-tone key tapped as PTT is let go: its pair is off before the ID's tone is set
+    ee = eeprom()
+    ee[0x1E00:0x1E08] = b'E\0\0\0\0\0\0\0'
+    cpu = boot(ee=ee)
+    cpu.bk.writes = Stamped(cpu)
+    cpu.key = 'PTT'
+    cpu.run(800_000)
+    cpu.key = ('PTT', '5')
+    assert cpu.run(300_000, until=lambda: cpu.bk.regs[0x70] == 0xA0A0), 'no DTMF tone to cut'
+    n = len(cpu.bk.writes)
+    cpu.key = None                         # at once: inside the tone's 100 ms, so only the unkey can turn it off
+    cpu.run(2_000_000)
+    w = cpu.bk.writes[n:]
+    i = next(i for i, (r, v) in enumerate(w) if r == 0x71)   # the ID's 800 Hz into tone 1
+    assert [v for r, v in w[:i] if r == 0x70][-1:] == [0], 'the DTMF pair still on when the ID tone was set'
+    assert morse_sent(cpu, n) == 'E', morse_sent(cpu, n)
+
+
 def test_call_id_cut(cpu):                 # CALL ID: PTT during it cuts it off and you're talking; TX TIMEOUT still ends it
     ee = eeprom()
     ee[0x1E00:0x1E08] = b'K0ABC\0\0\0'
     cpu = boot(ee=ee)
     cpu.bk.writes = Stamped(cpu)
     n = len(cpu.bk.writes)
-    ptt_tap(cpu, after=600_000)            # into the ID: K sent (144 ticks with its gap), 0 going
-    assert cpu.bk.regs[0x50] == 0xBB20 and pins(cpu)['TXV']
+    ptt_tap(cpu, after=0)
+    for _ in range(100):                   # into the ID: K sent, 0's first dash going
+        if cpu.bk.writes[n:].count((0x70, 0xC000)) >= 4: break
+        cpu.run(20_000)
+    assert cpu.bk.writes[n:].count((0x70, 0xC000)) >= 4, 'the ID never reached its second letter'
+    assert cpu.bk.regs[0x30] == 0xC3FA and cpu.bk.regs[0x50] == 0x3B20 and pins(cpu)['TXV']
     cut = len(cpu.bk.writes)
     cpu.key = 'PTT'
     cpu.run(400_000)
-    assert pins(cpu)['TXV'] and cpu.bk.regs[0x50] == 0x3B20 and cpu.bk.regs[0x70] == 0, 'not talking again'
+    assert pins(cpu)['TXV'] and cpu.bk.regs[0x30] == 0xC1FE and cpu.bk.regs[0x50] == 0x3B20 and cpu.bk.regs[0x70] == 0, 'not talking again'
     m = len(cpu.bk.writes)
     cpu.run(800_000)
-    assert (0x70, 0xD000) not in cpu.bk.writes[m:], 'the ID went on'
+    assert (0x70, 0xC000) not in cpu.bk.writes[m:], 'the ID went on'
     sent = morse_sent(cpu, n, cut)
     assert sent[:1] == "K" and len(sent) <= 2, sent   # K, maybe part of 0
     cpu.key = None                         # let go: the ID is still due
@@ -443,7 +489,7 @@ def test_call_id_cut(cpu):                 # CALL ID: PTT during it cuts it off 
     poke16(cpu, t, peek16(cpu, t) - 121 * 200)
     cpu.run(1_500_000)
     assert not pins(cpu)['TXV'] and cpu.bk.regs[0x70] == 0, 'TX TIMEOUT ignored'
-    assert cpu.bk.writes[m:].count((0x70, 0xD000)) < 18, 'the whole ID sent past TX TIMEOUT'   # K0ABC: 18 elements
+    assert cpu.bk.writes[m:].count((0x70, 0xC000)) < 18, 'the whole ID sent past TX TIMEOUT'   # K0ABC: 18 elements
 
 
 def tx_refused(cpu):
@@ -4526,6 +4572,7 @@ INDEPENDENT = [
     ('CALL ID: OFF by default, item 20, sends nothing', test_call_id_off),
     ('CALL ID: typed, Morse once in 10 minutes, never on GMRS', test_call_id),
     ('CALL ID: PTT cuts it off, TX TIMEOUT ends it', test_call_id_cut),
+    ('CALL ID: a touch-tone still sounding at PTT release is off before the ID', test_call_id_after_dtmf),
     ('CALL ID: still sent after the 10 s clock wraps', test_call_id_wrap),
     ('PTT wakes the backlight', test_ptt_wakes_backlight),
     ('screen dark: the first key only wakes it', test_dark_key_only_wakes),

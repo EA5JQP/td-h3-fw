@@ -450,23 +450,25 @@ uint8_t bk_chime(const __code note_t *s)
     return 1;
 }
 
-// ---- DTMF while transmitting: the two tone generators to the air, the mic muted ----
+// ---- DTMF while transmitting: the two tone generators to the air, the mic off ----
+// The mic goes off by its converter (REG_30 C1FE to C3FA: bit 2 off, and bit 9, the AF DAC, on), the value
+// stock's DTMF send (0xCB98), tone burst and roger beep write. REG_50's mute (bit 15) is no use here: it silences the tone generators with the mic.
 // Digit d: 0-9, 10-13 A-D, 14 *, 15 #, as stock stores its DTMF codes; over 15 stops. Row and
-// column tones are the standard's (697-941 Hz, 1209-1633 Hz); the column tone a little louder.
+// column tones are the standard's (697-941 Hz, 1209-1633 Hz), both at stock's level.
 static const __code uint16_t dtmf_w[8] = {TONE_HZ(697), TONE_HZ(770), TONE_HZ(852), TONE_HZ(941),
     TONE_HZ(1209), TONE_HZ(1336), TONE_HZ(1477), TONE_HZ(1633)};
 static const __code uint8_t dtmf_rc[16] = {0x35, 0x04, 0x05, 0x06, 0x14, 0x15, 0x16, 0x24, 0x25, 0x26,
     0x07, 0x17, 0x27, 0x37, 0x34, 0x36};    // row << 4 | 4 + column
 void bk_dtmf_tx(uint8_t d) __reentrant
 {
-    uint16_t on = 0, mic = 0x3B20;
+    uint16_t on = 0, mic = 0xC1FE;
     if (d < 16) {
         d = dtmf_rc[d];
         bk_write(0x71, dtmf_w[d >> 4]);
         bk_write(0x72, dtmf_w[d & 7]);
-        on = 0xD0D8; mic = 0xBB20;          // tone 1 on at gain 0x50, tone 2 at 0x58; the mic muted
+        on = 0xA0A0; mic = 0xC3FA;          // both tones on at gain 0x20 (stock's DTMF send); the mic off
     }
-    bk_write(0x50, mic);
+    bk_write(0x30, mic);
     bk_write(0x70, on);
 }
 

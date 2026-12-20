@@ -3,6 +3,11 @@
 What changed on the radio and in the tdh3 flasher, newest release first. Each release's page
 starts with its part of this list.
 
+## Next release
+
+- Touch-tones (DTMF) and the CALL ID Morse now go out on the air. Before, the radio keyed up and
+  showed them on its screen, but the other station heard only silence.
+
 ## 0.70.1
 
 - The flasher's window, opened by a double-click, closes by itself once the flash is done. It only
