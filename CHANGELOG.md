@@ -7,6 +7,8 @@ starts with its part of this list.
 
 - Touch-tones (DTMF) and the CALL ID Morse now go out on the air. Before, the radio keyed up and
   showed them on its screen, but the other station heard only silence.
+- REMOTE no longer loses bytes from the computer that arrive while the radio is reading its
+  memory, for example at the moment it keys up.
 
 ## 0.70.1
 

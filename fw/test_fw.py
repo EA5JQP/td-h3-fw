@@ -3037,6 +3037,18 @@ def test_remote_bytes_kept_in_redraw(cpu):   # uart1_isr keeps what lands while 
     assert next(t.strip() for t in remote_texts(cpu) if t.strip() in ('VFO', '*M1')) == '*M1', 'V/M lost'
 
 
+def test_remote_no_overrun_in_eeprom_read(cpu):   # an EEPROM read leaves interrupts on: the computer's bytes landing
+    menu(cpu, 'REMOTE', ['UP', 'EXIT'])    # during one (2.5 ms apart; UART1 holds a single byte) still reach uart1_isr
+    cpu.run(1_000_000)
+    lost = cpu.uart_lost
+    for key in ('PTT', None, 'PTT', None):  # each key-up reads the 17 calibration bytes, each unkey retunes
+        cpu.uart_in.extend(b'Q' * 150)
+        cpu.key = key
+        cpu.run(600_000)
+    assert not cpu.uart_in, 'bytes still waiting'
+    assert cpu.uart_lost == lost, 'bytes lost: %d' % (cpu.uart_lost - lost)   # overruns only: uart1_isr's 16-byte buffer still drops a stream this long
+
+
 def test_remote_up_one_step(cpu):          # a redraw slower than 200 ms ate both release bytes; the hold byte
     menu(cpu, 'REMOTE', ['UP', 'EXIT'])    # it left read late held UP past the 0.5 s repeat: THEME moved two
     for item, row, vals in (('THEME', 'THEME', [t.split()[-1] for t in THEMES]), ('BRIGHT', 'BRIGHTNESS', [str(i) for i in range(1, 11)])):
@@ -3946,12 +3958,12 @@ def test_dtmf(cpu):                        # a run of digits shown on the detail
     assert not any('DTMF' in t for t in texts), 'DTMF still shown after 10 s'
 
 
-def tones(cpu, codes, on, off, again=0):   # DTMF codes at on/off ms; again: the decoder finds a held tone anew every so many ms
-    for code in codes:
+def tones(cpu, codes, on, off, again=0, ms=800):   # DTMF codes at on/off ms; again: the decoder finds a held tone anew every so many ms
+    for code in codes:                     # ms: instructions a millisecond (800 at the emulator's own tick)
         for _ in range(on // again if again else 1):
             cpu.bk.dtmf.append(code)
-            cpu.run((again or on) * 800)
-        cpu.run(off * 800)
+            cpu.run((again or on) * ms)
+        cpu.run(off * ms)
 
 
 def test_dtmf_speech(cpu):                 # Q.24 timing: keypad digits shown, speech's tone soup never
@@ -3968,9 +3980,14 @@ def test_dtmf_speech(cpu):                 # Q.24 timing: keypad digits shown, s
     texts = remote_texts(cpu)
     assert any('DTMF 146*#' in t for t in texts), [t for t in texts if 'DTMF' in t or 'R ' in t]
     cpu.run(12 * 800_000)                  # that line expires
-    tones(cpu, (5,), 600, 70, again=20)    # one held tone the decoder keeps finding: one 5
-    tones(cpu, (1, 2), 70, 70)
-    cpu.run(500_000)
+    # One held tone the decoder keeps finding: one 5. On the radio's clock: at the emulator's own tick a
+    # pass of the main loop is 40 ms, and one that redraws the receive timer is 60, DTMF_GAP itself, so a
+    # held tone with that pass in it came out as two (600 ms missed it by luck; 1.5 s never did).
+    with radio_time():
+        ms = 61_320 // 5
+        tones(cpu, (5,), 1500, 70, again=20, ms=ms)
+        tones(cpu, (1, 2), 70, 70, ms=ms)
+        cpu.run(700 * ms)
     texts = remote_texts(cpu)
     assert any('DTMF 512' in t for t in texts), [t for t in texts if 'DTMF' in t]
 
@@ -4405,6 +4422,7 @@ INDEPENDENT = [
     ('REMOTE: the same key in two tdh3 calls counts twice, dark screen too', test_remote_same_key_twice),
     ('REMOTE: a V/M fed a byte at a time (emuport) still counts (ASM=1 only)', test_remote_paced_vm),
     ('REMOTE: bytes that land in a redraw are kept, a whole press read in turn', test_remote_bytes_kept_in_redraw),
+    ('REMOTE: no byte is lost to a UART overrun during an EEPROM read', test_remote_no_overrun_in_eeprom_read),
     ('dual watch waits 3 s after a call drops (fades)', test_dual_watch_waits_after_a_fade),
     ('a scan stops for hold MENU (save)', test_scan_stops_for_save_and_tools),
     ('a scan stops for the hold-key tools (freq find)', test_scan_stops_for_freq_find),

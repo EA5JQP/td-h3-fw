@@ -51,18 +51,22 @@ static uint8_t addr(uint16_t a) __reentrant
     return tx(0xA0) && tx(a >> 8) && tx(a);
 }
 
+// Interrupts stay on through a read: no ISR touches SCL, SDA or P5TRIS, so one landing mid-transfer
+// only makes that moment longer. Mostly that is a stretched clock phase, which the chip waits out.
+// In a turnaround (tx()'s last bit into the ACK, its SDA_OUT() into a read's first bit) this end
+// still drives SDA for a few instructions as the chip starts to, push-pull as stock: an interrupt
+// there makes that overlap last its own run time too. SCL is low, so no bit is misread.
+// Off, a 17-byte read (about 1 ms) held uart1_isr back while UART1 keeps a single byte: the
+// computer's bytes landing meanwhile were lost.
 static uint8_t read_once(uint16_t a, __xdata uint8_t *buf, uint8_t n) __reentrant
 {
-    uint8_t ok;
-    EA = 0;
-    ok = addr(a);
+    uint8_t ok = addr(a);
     if (ok) {
         start();
         ok = tx(0xA1);
         while (ok && n--) *buf++ = rx(n != 0);
     }
     stop();
-    EA = 1;
     return ok;
 }
 
