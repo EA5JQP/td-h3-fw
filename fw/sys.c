@@ -51,7 +51,7 @@ void delay_ms(uint16_t ms) __reentrant
     while ((uint16_t)(now() - start) < n) {
         WDT_KICK();
         // IDLE (PCON bit 0): the CPU stops until an interrupt, the 5 ms tick at the latest; timers,
-        // PWM and the UARTs run on. 6 mA -> 4 mA at 48 MHz (CMS8S69xx datasheet). Never with EA off:
+        // PWM and the UARTs run on. 6 mA -> 4 mA at 48 MHz in the CMS8S69xx datasheet (another part; not measured here). Never with EA off:
         // nothing would wake it. The NOPs: the maker's IDLE() macro, not the bare bit, is advised.
         if (EA) { PCON |= 0x01; __asm__("nop"); __asm__("nop"); }
     }
@@ -230,7 +230,7 @@ void sys_init(void)
 
     // PWM5 -> P3.5 flashlight, so it can dim. Code 5 is what stock writes for its PWM pins; on this
     // chip it put P3.5 on PG5 (a probe build cycled PWM2-5: only PG5 lit it). The CMS8S6990C
-    // manual's PG2 code 0x14 left the LED dark.
+    // manual's PG2 code 0x14 left the LED dark: the CMS80F261x datasheet has code 5 on P35 as PG5.
     P35CFG = 5; PWMOE |= 0x20; PWM45PSC = 1; PWMLOADEN |= 0x20; PWMPINV &= ~0x20;
     PWM5DIV = 0; PWMCNTM |= 0x20; PWMP5H = 0; PWMP5L = 200; PWMD5H = 0; PWMD5L = 0; PWMCNTE |= 0x20;
 

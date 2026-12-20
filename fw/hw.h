@@ -1,5 +1,5 @@
-// TD-H3 hardware: CMS8S6990-family MCU (marked TA3782F), 48 MHz, 1T 8051.
-// Register addresses: Cmsemicon cms8s6990.h. P4/P5 and their TRIS (0xC0/0xD8/0xA4/0xA5)
+// TD-H3 hardware: a Cmsemicon CMS80F261x-series MCU (marked TA3782F) at 48 MHz, where its machine cycle is 2 clocks (datasheet 1.1).
+// Register addresses: Cmsemicon cms8s6990.h (another of its parts; the addresses fit). P4/P5 and their TRIS (0xC0/0xD8/0xA4/0xA5)
 // and every init value below are taken from what stock firmware 250317 does on this board.
 // Sources for each pin: docs/HARDWARE.md.
 #ifndef HW_H

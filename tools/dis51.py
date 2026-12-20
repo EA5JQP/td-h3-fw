@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tiny 8051 disassembler with CMS8S6990-family SFR names (the TD-H3 MCU, marked TA3782F).
+"""Tiny 8051 disassembler with CMS8S6990-family SFR names (the TD-H3 MCU, a CMS80F261x-series
+part marked TA3782F: the register addresses fit).
 
 Names come from Cmsemicon's cms8s6990.h; P4/P5 and their TRIS at 0xC0/0xD8/0xA4/0xA5 are
 inferred from how stock firmware drives the 48-pin part.
