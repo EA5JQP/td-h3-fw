@@ -258,7 +258,11 @@ void sys_init(void)
 
     ADCON0 = 0;
     ADCON1 = BATT_AIN | 0x60 | 0x80;        // the battery's input, clock, enable
-    ADCLDO = 0xA0;
+#ifdef ADC_REF
+    ADCLDO = ADC_REF;                       // the board's own
+#else
+    ADCLDO = 0xA0;                          // the 2.0 V reference
+#endif
 
     uart_init();
     EA = 1;

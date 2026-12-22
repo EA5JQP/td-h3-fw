@@ -125,6 +125,7 @@ def test_boot():
     assert c.sfr[0xC0] & 8, 'the backlight is off'
     assert not c.sfr[0x80] & 4 and c.sfr[0x9A] & 4, 'P0.2 (APC) is not held low'
     assert c.ee.writes == [], 'wrote to the EEPROM at boot'
+    assert c.xram[0xF692] == 0xE0, 'the battery is over any other reference'
     c.run(20_000_000)
     assert c.sp_max < 0xE0, 'stack to %02X' % c.sp_max
 

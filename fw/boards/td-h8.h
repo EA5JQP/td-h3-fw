@@ -43,7 +43,8 @@ __sbit __at(0xDB) AMP_ON;    // P5.3
 #error "the margins and W make up the panel's 160 columns"
 #endif
 #define BATT_AIN 12                         // P4.0
-#define BATT_UV_PER_COUNT 3115UL            // 7970 mV read 2559, measured on one radio
+#define ADC_REF 0xE0                        // 3.0 V: P4.0 has 2.06 V at 7.9 V, over the TD-H3's 2.0 V, which read 4095 for good
+#define BATT_UV_PER_COUNT 2822UL            // 2812 read where the supply as reference gave 2546, and that one had 7970 mV at 2559
 #define BOARD_NAME "TD-H8"
 #define VFO_A 14550000UL                    // the 2 m calling frequency outside the Americas
 #define VFO_B 43350000UL                    // and 70 cm's
