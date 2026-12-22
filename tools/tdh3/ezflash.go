@@ -223,7 +223,7 @@ func flashImage(port, path string, img []byte, ask, force bool) error {
 	}
 	defer stopLive()
 	var before string
-	var inFlash bool
+	var inFlash, saved bool
 	if many != nil {
 		port, before, inFlash = pickCable(many)
 		say("")
@@ -241,25 +241,47 @@ func flashImage(port, path string, img []byte, ask, force bool) error {
 		before, inFlash = findRadio(port, 3*time.Second, nil)
 		sp.stop()
 	default:
+		told := false
 		sp := spin("looking for the radio: switch it on")
-		before, inFlash = findRadio(port, 0, func() {
-			sp.set("no answer yet: switch the radio on (MENU, REMOTE on shows its version), or hold PTT and switch it on to flash")
+		before, inFlash, saved, err = waitAndSave(func() (string, bool) {
+			ver, flashMode := findRadio(port, 4*time.Second, nil)
+			if ver == "" && !flashMode && !told {
+				sp.set("no answer yet: switch the radio on (MENU, REMOTE on shows its version), or hold PTT and switch it on to flash")
+				told = true
+			}
+			return ver, flashMode
+		}, func() (bool, error) {
+			read, err := keepCalibration(port, radioState{}, false, &waiting{func() { sp.stop(); sp = nil }})
+			if sp == nil && err == nil { // it answered; read or not, now it waits for flash mode
+				sp = spin(holdPTT)
+			}
+			return read, err
 		})
 		sp.stop()
+		if err != nil {
+			return err
+		}
 	}
 	show(stIdle, caption(ambS, "open firmware flasher"))
 	was := "unknown"
 	switch {
 	case inFlash:
 		okLine("radio found, in flash mode")
-	case before == "":
-		say(noteS.Render("[--]") + " radio not answering (off, or REMOTE off): you'll switch it on holding PTT next")
+	case before == "": // said below, if it really doesn't answer
 	default:
 		was = before
 		if before[0] >= '0' && before[0] <= '9' {
 			was = "v" + before
 		}
 		okLine("radio found, running " + valS.Render(was))
+	}
+	if !saved {
+		if saved, err = keepCalibration(port, radioState{inFlash, before != ""}, ask, nil); err != nil {
+			return err
+		}
+	}
+	if before == "" && !inFlash && !saved {
+		say(noteS.Render("[--]") + " radio not answering (off, or REMOTE off): you'll switch it on holding PTT next")
 	}
 	// No Enter to confirm: nothing on the radio changes until someone holds PTT (or switches it on
 	// with PTT held), and that is the confirmation.

@@ -42,9 +42,11 @@ var magic = []byte("PVOJH\x5c\x14")
 var errNoHello = errors.New("no answer to the TD-H3 hello: radio off, wrong port, or other firmware")
 
 // handshake starts a clone session: hello (retried), ident, accept. It returns the radio's ident.
-func handshake(p port) (ident []byte, err error) {
+func handshake(p port) (ident []byte, err error) { return handshakeTries(p, 20) }
+
+func handshakeTries(p port, tries int) (ident []byte, err error) {
 	ok := false
-	for range 20 { // td-h3-fw drops the first hello while it switches to PC LINK
+	for range tries { // td-h3-fw drops the first hello while it switches to PC LINK
 		p.Write(magic)
 		if bytes.Equal(readN(p, 1, 300*time.Millisecond), []byte{6}) {
 			ok = true
@@ -81,7 +83,11 @@ func readBlock(p port, addr int) ([]byte, error) {
 
 // backup reads all 8 KB of EEPROM. It only ever sends hello, ident, R and E.
 func backup(p port, onBlock func(int)) (ident, mem []byte, err error) {
-	if ident, err = handshake(p); err != nil {
+	return backupTries(p, 20, onBlock)
+}
+
+func backupTries(p port, tries int, onBlock func(int)) (ident, mem []byte, err error) {
+	if ident, err = handshakeTries(p, tries); err != nil {
 		return nil, nil, err
 	}
 	defer p.Write([]byte("E"))

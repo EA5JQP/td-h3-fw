@@ -472,8 +472,8 @@ func main() {
 		Long: "Finds the radio's cable (-p picks one when there are several) and the firmware: the one\n" +
 			"this flasher carries (a release's; the full transmit build, --rx for receive-only), else\n" +
 			"the newest td-h3-fw-*.bin in this folder or beside tdh3, else fw/build in a copy of the\n" +
-			"source. Shows what it will do, then asks you to hold PTT: nothing changes on the radio\n" +
-			"until you do. tdh3 firmware flash IMAGE flashes any other image.",
+			"source. Shows what it will do and saves the radio's memory in backups/ if it can read it, then\n" +
+			"asks you to hold PTT: nothing changes on the radio until you do. tdh3 firmware flash IMAGE flashes any other image.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, img, err := newestImage(rx)

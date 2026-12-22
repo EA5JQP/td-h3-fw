@@ -108,6 +108,9 @@ and typing `tdh3 flash` do the same thing.
    says (**running v0.59.7**, **in flash mode** or **not answering**), and you type the number of
    the one to flash. Not sure which is which? Unplug the others and start again.
 
+   Then it saves the radio's whole memory in a `backups` folder, if it can, and looks at the
+   [power calibration](#the-power-calibration) in it.
+
    Nothing on the radio changes until you hold PTT in the next step, so there's nothing to confirm
    here. (In a script, `tdh3 flash --yes` waits for the radio as long as it takes; it can't ask which
    radio, so with several cables give it one with `-p`, as in `tdh3 -p /dev/ttyUSB1 flash`;
@@ -144,6 +147,36 @@ and typing `tdh3 flash` do the same thing.
    Opened with a double-click, the window waits for **Enter** before it closes, so you can read
    how it went. It all stays in the window you started it in: nothing scrolls. In a window too small for it,
    or piped into a file, it prints plain lines with a bar instead.
+
+### The power calibration
+
+Each radio has a small table in its memory that tells it how hard to drive its transmitter. Without
+it this firmware won't transmit ([TX BLOCKED](Transmitting#tx-blocked)). Flashing this firmware
+never touches the table, but some other firmware writes over it. So keep a backup from before you
+try any other firmware. The flasher makes one whenever it can read the radio:
+
+| The radio | What the flasher does |
+|---|---|
+| Switched on, with TIDRADIO's firmware | Saves a backup |
+| In PC LINK (**MENU**, **4** **8**, **MENU**), with this firmware | Saves a backup |
+| REMOTE on, with this firmware | Can't read it: says **calibration not saved** |
+| Off, or in flash mode | Can't read it: says **calibration not saved** |
+| With some other firmware | May not be able to read it: says **calibration not saved** |
+
+After **calibration not saved** you can stop with **Ctrl-C**, do what it says and start again, or
+just go on with the flash.
+
+When it has a backup it says what it found:
+
+- **TIDRADIO's standard table**: the one TIDRADIO's own firmware writes on a blank radio. Keep the
+  file.
+- **isn't TIDRADIO's standard table**: it could be a table tuned for your radio, or one that other
+  firmware changed. The flasher can't tell, so don't count on it as the original.
+- **NOT the factory calibration**: the table is missing or holds something else. Keep any older
+  backup you have. With none, flash, then run [`tdh3 calibration reset`](Transmitting#tx-blocked).
+
+In the last two cases it waits for **Enter** before going on. With `--yes`, or `tdh3 firmware flash IMAGE`, it only says so.
+If it can read the radio but can't save the file, it stops and flashes nothing.
 
 If the radio was already in flash mode when you started (left there by an earlier try), the flasher
 says **radio found, in flash mode** and goes straight on. If the radio stops answering in flash

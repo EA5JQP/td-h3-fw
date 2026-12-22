@@ -12,6 +12,9 @@ starts with its part of this list.
 - A radio whose factory power calibration was overwritten or lost now says so when you press PTT: a
   full screen, **TX BLOCKED**, with what to do about it, instead of the TX NOT ALLOWED it shows on a
   frequency it may not use. It still won't transmit until the calibration is back.
+- The flasher saves the radio's memory, with its power calibration, before it flashes, when it can read
+  the radio, and says so when it can't. It also says whether that calibration is TIDRADIO's standard
+  one, so you don't keep one that other firmware changed thinking it's the original.
 - New `tdh3 calibration reset`: puts TIDRADIO's standard power calibration on a radio that lost its own and
   has no backup of it. Check the power on a power meter afterwards.
 

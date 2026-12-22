@@ -68,7 +68,8 @@ More: [Updating the firmware](Updating).
 A backup is one file on your computer holding the radio's whole memory: every channel and its
 name, the scan list and groups, the FM radio presets, every menu setting, and the radio's factory
 calibration. It's always 8,200 bytes. Flashing new firmware doesn't touch this memory, so a backup
-isn't needed for an update, but make one before you change a lot at once.
+isn't needed for an update (the flasher [saves one anyway](Updating#the-power-calibration) when it can
+read the radio), but make one before you change a lot at once.
 
 | Command | What it does | Radio needs |
 |---|---|---|
