@@ -9,6 +9,11 @@ starts with its part of this list.
   showed them on its screen, but the other station heard only silence.
 - REMOTE no longer loses bytes from the computer that arrive while the radio is reading its
   memory, for example at the moment it keys up.
+- A radio whose factory power calibration was overwritten or lost now says so when you press PTT: a
+  full screen, **TX BLOCKED**, with what to do about it, instead of the TX NOT ALLOWED it shows on a
+  frequency it may not use. It still won't transmit until the calibration is back.
+- New `tdh3 calibration reset`: puts TIDRADIO's standard power calibration on a radio that lost its own and
+  has no backup of it. Check the power on a power meter afterwards.
 
 ## 0.70.1
 

@@ -3,6 +3,7 @@
 // protocol.txt notes and CHIRP chirp/drivers/tdh8.py:
 //   PVOJH\x5C\x14 -> 06    02 -> 8-byte ident    06 -> 06
 //   R AH AL 20 -> W AH AL 20 [32] sum      W AH AL 20 [32] sum -> 06      E -> 06
+//   CAL-STOCK -> 06, ours: stock's default TX calibration written (tdh3 calibration reset)
 // Runs as a blocking loop: the UART has a one-byte buffer, so polling it from the
 // UI loop would drop bytes. Open until V/M, or 10 minutes with nothing from the computer; the
 // backlight goes out after LIGHT's time, as on the home screen. With Bluetooth on, the same
@@ -11,6 +12,8 @@
 
 static const __code uint8_t hello[7] = {0x50, 0x56, 0x4F, 0x4A, 0x48, 0x5C, 0x14};
 static const __code uint8_t ident[8] = {'P', '3', '1', '1', '8', '3', 0xFF, 0xFF};
+
+static const __code uint8_t cal_s[8] = {'A', 'L', '-', 'S', 'T', 'O', 'C', 'K'};   // after its C
 
 static uint8_t link, bt;                    // port that last spoke; Bluetooth enabled
 static __bit cfg_hit;                       // the computer wrote the settings' first block (CFG_ADDR, their magic)
@@ -90,6 +93,10 @@ void clone_session(uint8_t bt_on) __reentrant
             if (cfg_hit) remote_loader();
         }
         else if (c == 'R' || c == 'W') block(c);
+        else if (c == 'C') {                // CAL-STOCK, exactly: the factory calibration's one way in (eeprom.c)
+            for (i = 0; i < 8 && get() == cal_s[i]; i++) ;
+            if (i == 8 && ee_cal_stock(blk)) { cfg_hit = 1; put(0x06); }   // E restarts the radio with it
+        }
     }
     while (key_scan() == K_EXIT) WDT_KICK();   // let go of V/M before the UI sees it
 }

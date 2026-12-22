@@ -3446,6 +3446,93 @@ def test_tx_lock(cpu):                     # TX frequency FF FF FF FF (CHIRP dup
     assert status_line(cpu) == 'TX LOCKED CHANNEL', status_line(cpu)
 
 
+BLOCKED = ['TX BLOCKED', "This radio's factory", 'power calibration was', 'overwritten or lost.', 'TO FIX IT',
+           'On a computer, run:', 'tdh3 calibration', 'reset', 'any key to close']
+
+
+def test_tx_blocked(cpu):                  # a missing or unreadable factory TX table: PTT refuses, and a full screen says why
+    import lcdshot
+    def blank(ee): ee[0x1FF0] = 0xFF               # stock's magic gone
+    def corrupt(ee): ee[0x1F50:0x1F80] = b'\xff' * 0x30   # the magic there, the duties not
+    for spoil in (blank, corrupt):
+        cpu = boot(ee=(lambda ee: (spoil(ee), ee)[1])(eeprom()))
+        menu(cpu, 'REMOTE', ['UP', 'EXIT'])
+        keys(cpu, '162550')
+        remote_texts(cpu)                  # sync the mirror
+        assert no_tx(cpu) and status_line(cpu) == 'TX NOT ALLOWED', status_line(cpu)   # out of TX BANDS: as ever
+        for f, close in (('146520', 'EXIT'), ('446000', 'PTT')):
+            keys(cpu, f)
+            cpu.run(3_000_000)
+            assert no_tx(cpu), '%s: transmitted on %s' % (spoil.__name__, f)
+            cpu.run(4 * 800_000)           # it stays, unlike a 3 s note, and the meter never draws over it
+            cpu.bk.busy = lambda f: True   # nor does a station heard
+            cpu.run(2_000_000)
+            seen = lcdshot.frame(cpu.lcd)
+            got = remote_texts(cpu)
+            assert got == BLOCKED, (spoil.__name__, f, got)
+            assert lcdshot.frame(cpu.lcd) == seen, 'something drew over TX BLOCKED'
+            assert all(len(t) <= 21 for t in got)
+            cpu.bk.busy = None
+            if close == 'PTT': assert no_tx(cpu)
+            else: press(cpu, close)
+            cpu.run(5_000_000)
+            home = lcdshot.frame(cpu.lcd)[12:]
+            assert 'TX BLOCKED' not in remote_texts(cpu), 'still there after ' + close   # and this redraws from a clear screen
+            assert lcdshot.frame(cpu.lcd)[12:] == home, 'TX BLOCKED left something on the home screen after ' + close
+
+
+def test_tx_blocked_vox(cpu):              # VOX: a one-line note, not a screen a noisy room would bring back for ever
+    ee = eeprom(); ee[0x1FF0] = 0xFF
+    cpu = boot(ee=ee)
+    menu(cpu, 'REMOTE', ['UP', 'EXIT'])
+    menu(cpu, 'VOX', ['UP'] * 5 + ['EXIT'])
+    remote_texts(cpu)
+    cpu.run(3_000_000)
+    cpu.bk.voice = 600
+    cpu.run(1_500_000)
+    assert not keyed(cpu) and status_line(cpu) == 'TX BLOCKED', status_line(cpu)
+    assert 'TO FIX IT' not in remote_texts(cpu)
+
+
+STOCK_CAL = bytes.fromhex('2d3232322d2828282828282828397e7f78828282827882828282828282820000' + 'ff' * 14 + '0000')   # what stock writes to a blank radio
+
+
+def test_cal_stock(cpu):                   # PC LINK's CAL-STOCK: stock's own table and marker, nothing else, then it transmits
+    ee = eeprom(cal=False); ee[0x1FF2:0x2000] = bytes(range(14))
+    cpu = boot(ee=ee)
+    assert no_tx(cpu)
+    keys(cpu, ['EXIT'])                    # close TX BLOCKED
+    cpu.uart_baud = 38400
+    menu(cpu, 'PC', ['UP'])
+    def send(b, wait=600_000):
+        cpu.uart_out.clear(); cpu.uart_in.extend(b); cpu.run(wait)
+        return bytes(cpu.uart_out)
+    assert send(b'PVOJH\x5c\x14') == b'\x06' and send(b'\x02')[:6] == b'P31183' and send(b'\x06') == b'\x06'
+    before, cpu.ee.writes[:] = bytes(cpu.ee.mem), []
+    for bad in (b'CAL-STOCX', b'CAL', b'AL-STOCK', b'C'):   # part of it, or nearly it: nothing
+        assert send(bad) == b'' and not cpu.ee.writes, bad
+    blk = bytes(range(32))                 # and ordinary writes there stay refused, before and after it
+    def refused():
+        cpu.ee.writes[:] = []
+        for a in (0x1F60, 0x1FE0):
+            send(b'W' + bytes([a >> 8, a & 255, 32]) + blk + bytes([sum(blk) & 255]), 900_000)
+        assert all(0x1FE0 <= a < 0x1FF0 for a in cpu.ee.writes), [hex(a) for a in cpu.ee.writes]
+    refused()
+    cpu.ee.writes[:] = []
+    assert send(b'CAL-STOCK', 2_000_000) == b'\x06', 'no answer to CAL-STOCK'
+    m = bytes(cpu.ee.mem)
+    assert m[0x1F50:0x1F80] == STOCK_CAL and m[0x1FF0:0x1FF2] == b'\x85\x58', m[0x1F50:0x1F80].hex()
+    assert set(cpu.ee.writes) == set(range(0x1F50, 0x1F80)) | {0x1FF0, 0x1FF1}, 'wrote elsewhere'
+    assert cpu.ee.writes[-2:] == [0x1FF0, 0x1FF1], 'the marker must go last'
+    assert m[:0x1F50] == before[:0x1F50] and m[0x1FF2:] == before[0x1FF2:]
+    refused()
+    assert bytes(cpu.ee.mem[0x1F50:0x1F80]) == STOCK_CAL
+    assert send(b'E') == b'\x06' and 0x55 in cpu.resets, 'no restart after E: the old answer (no calibration) stays'
+    c = boot(ee=bytearray(before[:0x1F50] + m[0x1F50:0x1F80] + before[0x1F80:0x1FF0] + m[0x1FF0:]))   # restarted with it: it transmits
+    c.key = 'PTT'; c.run(700_000)
+    assert pins(c)['TXV'], 'still refuses after CAL-STOCK'
+
+
 def usb_ch1(ee):                            # channel 1 in USB: mode bits 13.3 (2) and 14.2 (1), our mark 01 in 13 bits 1:0
     ee[0x10 + 13] = 0x08 | 1
 
@@ -4574,6 +4661,9 @@ INDEPENDENT = [
     ('a corrupt slot mode byte resets that slot', test_settings_bad_slot_mode),
     ('attenuator: REG_13 LNA down on FM and AM, ATT shown, saved', test_attenuator),
     ('TX-locked channel never keys', test_tx_lock),
+    ('no factory TX calibration: PTT refuses, TX BLOCKED fills the screen till a key', test_tx_blocked),
+    ('no factory TX calibration: VOX gets one line, not the screen', test_tx_blocked_vox),
+    ('CAL-STOCK over PC LINK: stock\'s table and marker, nothing else gets through', test_cal_stock),
     ('SSB never transmits (USB and AM refused, FM keys again)', test_ssb_never_transmits),
     ('USB in the channel record: our mark only, saved and read back', test_ssb_mode_bits),
     ('USB: SSB step, 10 Hz digits, RSSI squelch', test_ssb_tuning_and_squelch),

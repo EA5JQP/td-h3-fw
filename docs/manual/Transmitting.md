@@ -39,13 +39,14 @@ off everywhere. **MENU** when it's right. Aircraft, marine, police and other gov
 ![TX BANDS being changed](img/menuedit.png)
 
 Anywhere else PTT shows **TX NOT ALLOWED**, and the home screen shows **RXONLY** on that slot
-(when it has no repeater shift). AM and USB never transmit either: PTT shows **TX NOT ALLOWED**. A full build on a radio
-without its factory calibration says **TX NOT ALLOWED** everywhere. Other refusals you might see:
+(when it has no repeater shift). AM and USB never transmit either: PTT shows **TX NOT ALLOWED**.
+Other refusals you might see:
 
 ![TX NOT ALLOWED on 155.000](img/notallowed.png)
 
 - **TX LOCKED CHANNEL**: the channel is marked receive-only (CHIRP Duplex `off`, or `TXLOCK` in
   the CSV comment). Weather, marine and aircraft channels are usually set this way.
+- **TX BLOCKED**, filling the screen: see [TX BLOCKED](#tx-blocked) below.
 - **BUSY: NO TX**: the channel has busy lockout on (set in CHIRP, `BCL`) and the channel is busy. Any
   signal counts, even one with a different tone that you can't hear. Frequency mode has no busy lockout.
 - **BATTERY LOW: NO TX**: under 6.5 V. Charge it.
@@ -56,10 +57,36 @@ without its factory calibration says **TX NOT ALLOWED** everywhere. Other refusa
   again to talk.
 
 These messages come with the "not possible" sound and go away by themselves after 3 seconds, or as soon
-as you press a key; **PTT HELD: LET GO** is silent and stays until you let go.
+as you press a key; **PTT HELD: LET GO** is silent and stays until you let go, and the **TX BLOCKED**
+screen stays until you press a key.
 
 PTT does nothing while the menu, a list or the save question is open: press **V/M** to close it first.
 In the FM radio, PTT and side key 1 leave it and transmit.
+
+## TX BLOCKED
+
+![TX BLOCKED: this radio's factory power calibration was overwritten or lost](img/txblocked.png)
+
+The radio's **power calibration**, a small table in its memory that tells it how hard to drive its
+transmitter, is missing or damaged. Some other firmware writes its own data over it. The radio
+receives as usual but won't transmit on any frequency until the table is back. Any key closes the
+screen; the next press of PTT brings it back. (With VOX, a voice shows a short **TX BLOCKED** on the
+bottom line instead.)
+
+If you have no backup of the table, load TIDRADIO's standard one:
+
+1. Plug the radio into the computer with its USB-C cable.
+2. On the radio: press **MENU**, type **4** **8** (PC LINK), press **MENU**. The screen says
+   *waiting for computer*.
+3. On the computer, in a terminal in the flasher's folder:
+   ```bash
+   tdh3 calibration reset
+   ```
+   It shows what it will do and waits. Press **Enter**. It saves the whole radio in a `backups`
+   folder first, and the radio restarts by itself when the table is in.
+4. **Check the power on a power meter, into a dummy load, before you rely on it.** This is the table
+   TIDRADIO's own firmware writes on a blank radio. It isn't measured on yours, so your power may
+   differ from what it was.
 
 ![Transmitting on 446.000](img/tx.png)
 

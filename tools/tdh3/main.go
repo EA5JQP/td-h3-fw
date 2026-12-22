@@ -13,6 +13,7 @@
 //	tdh3 channels set -p /dev/ttyUSB1 88-94 --power ulow
 //	tdh3 restore -p /dev/ttyUSB1 backups/td-h3-eeprom.bin
 //	tdh3 reset -p /dev/ttyUSB1
+//	tdh3 calibration reset -p /dev/ttyUSB1
 //	tdh3 settings restore -p /dev/ttyUSB1 backups/td-h3-eeprom.bin
 //	tdh3 settings show --file my-radio.bin
 //	tdh3 settings set POWER HIGH
@@ -486,7 +487,7 @@ func main() {
 	ez.Flags().BoolVarP(&yes, "yes", "y", false, "for scripts: wait for the radio as long as it takes (several cables need -p)")
 	ez.Flags().BoolVar(&force, "force", false, "flash a build that isn't a tagged release (\"0.54.2-1\", \"+\")")
 
-	root.AddCommand(ez, eeprom, channels, whole, backupsCmd(), diffCmd(&port), reset, settings, firmware, remote, updateCmd(&port))
+	root.AddCommand(ez, eeprom, channels, whole, backupsCmd(), diffCmd(&port), calCmd(&port), reset, settings, firmware, remote, updateCmd(&port))
 	root.Args, root.RunE = cobra.NoArgs, ez.RunE // no command (a double-click): flash
 	ver := "built from source"                   // a release flasher is the version of the firmware inside it
 	if img := builtIn(false); img != nil {

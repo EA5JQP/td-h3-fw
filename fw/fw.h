@@ -89,6 +89,7 @@ void remote_loader(void);                   // restart into the vendor loader (f
 // eeprom.c (AT24C64)
 uint8_t ee_read(uint16_t addr, __xdata uint8_t *buf, uint8_t n);   // 1 = ok
 uint8_t ee_write(uint16_t addr, const __xdata uint8_t *buf, uint8_t n);
+uint8_t ee_cal_stock(__xdata uint8_t *b) __reentrant;   // stock's default TX calibration into 0x1F50 and 0x1FF0; b: 50 bytes of scratch
 
 // bk4819.c
 void bk_write(uint8_t reg, uint16_t v) __reentrant;
@@ -202,7 +203,8 @@ void chan_power(uint8_t n);                // step channel n's saved power, roun
 void radio_tune(void);                     // apply ch to BK4819 and RX path
 uint8_t rx_settled(void);                  // the receiver has settled since radio_tune: RSSI and the squelch read true
 void rx_unsettle(void);                    // the receiver just started again: rx_settled waits for it
-uint8_t radio_tx(uint8_t on) __reentrant;              // 1 = transmitting
+uint8_t radio_tx(uint8_t on) __reentrant;              // 1 = transmitting, 0 = not (allowed here), or:
+#define TX_NOCAL 2                         // refused: the factory TX calibration is missing or unreadable
 void radio_off(void);
 void radio_init(void);                     // loads factory TX calibration
 void radio_rx_path(uint8_t uhf) __reentrant;

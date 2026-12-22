@@ -81,6 +81,7 @@ isn't needed for an update, but make one before you change a lot at once.
 | `tdh3 channels copy FILE.bin` | Restores the channels from a backup (or puts them onto another radio). `--fm=false` keeps this radio's FM presets. | PC LINK |
 | `tdh3 settings restore FILE.bin` | Restores the settings from a backup (or puts them onto another radio). The channels and calibration on the radio stay. | PC LINK |
 | `tdh3 reset` | Resets every setting to its default. The channels stay; `--channels` empties them too. | PC LINK |
+| `tdh3 calibration reset` | Loads TIDRADIO's standard transmit power calibration, for a radio that says [TX BLOCKED](Transmitting#tx-blocked). A calibration that may be the radio's own is left alone; `--replace` loads the standard one over it. Check the power on a power meter afterwards. | PC LINK |
 
 ### Making a backup
 
@@ -182,7 +183,8 @@ tuned to; the radio restarts by itself with them. Each shows what it will do and
 codes: only `tdh3 restore` does.
 
 What a backup never restores is **the calibration**. Each radio's factory calibration is its own,
-so `tdh3` never writes it, not even from that radio's own backup.
+so `tdh3` never writes it, not even from that radio's own backup. The one exception is
+`tdh3 calibration reset`, which has the radio put TIDRADIO's standard table back when its own is lost.
 
 More: [Saving and restoring your settings](Updating#saving-and-restoring-your-settings),
 [Resetting every setting to its default](Updating#resetting-every-setting-to-its-default),
