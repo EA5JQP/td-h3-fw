@@ -3,6 +3,20 @@
 What changed on the radio and in the tdh3 flasher, newest release first. Each release's page
 starts with its part of this list.
 
+## 0.71.1
+
+- The flasher updates itself: when you open it and there's a newer release, it fetches and checks it, then
+  goes straight on to flash the new firmware. With no internet it flashes the version it has, as before.
+- Flashing through a bad cable or USB hub is much faster. Before, one that spoiled most of the radio's answers
+  could take nearly half an hour. The flasher now also says early on that the cable or hub is bad, and
+  tells you to flash again if many blocks reached the radio damaged.
+- Flashing no longer gives up with **no good answer** after a run of spoiled answers that the radio had
+  in fact taken.
+- A flasher opened with a double-click keeps its window open when the flash ended with a warning, for
+  example that the radio still runs another version. Before, the window closed before you could read it.
+- If the cable or hub spoils the message that starts the flash, the flasher sends it again.
+- `tdh3 update` no longer stops with "Path not found" on some Windows drives.
+
 ## 0.71.0
 
 - Touch-tones (DTMF) and the CALL ID Morse now go out on the air. Before, the radio keyed up and

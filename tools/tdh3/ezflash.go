@@ -306,6 +306,7 @@ func flashImage(port, path string, img []byte, ask, force bool) error {
 		show(stDone, caption(ambS, "v"+ver+" flashed"))
 	}
 	stats := noteS.Render(fmt.Sprintf("(was %s, %s, %.1f KB/s)", was, took.Round(time.Second), float64(len(img))/1024/took.Seconds()))
+	holdWindow = holdWindow || after != ver
 	switch {
 	case after == ver:
 		okLine(okS.Render("v" + ver + " is running on your radio"))
@@ -364,10 +365,14 @@ var (
 func hold(p io.Closer) { stopMu.Lock(); held = p; stopMu.Unlock() }
 
 // doubleClicked: opened with no command, so its window closes as soon as tdh3 exits.
-var doubleClicked = len(os.Args) == 1
+// The new flasher an update starts in such a window is told so (runFlasher).
+var doubleClicked = len(os.Args) == 1 || os.Getenv(updatedEnv) == "window"
+
+// holdWindow: the flash finished, but with a warning to read before the window closes.
+var holdWindow bool
 
 // closeWait keeps a double-clicked window open until a key after an error or a stop, so the message
-// can be read (the system closes the window as tdh3 ends). A success just ends.
+// can be read (the system closes the window as tdh3 ends). A success with no warning just ends.
 // onReader: called on readKeys' own goroutine, the one reading stdin once a flash has begun.
 func closeWait(onReader bool) {
 	if !doubleClicked || !isTerm(os.Stdin) || !isTerm(os.Stdout) {

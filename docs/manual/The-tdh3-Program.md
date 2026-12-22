@@ -8,7 +8,7 @@ manages its channels and settings, and lets a computer see its screen and press 
 | I want to… | Type | Radio needs |
 |---|---|---|
 | Put the firmware on the radio | `tdh3 flash` (or double-click the flasher) | Nothing: hold **PTT** when it asks |
-| Get the newest version | `tdh3 update` | Internet, then hold **PTT** |
+| Get the newest version | Open the flasher: it updates itself first. Or `tdh3 update` | Internet, then hold **PTT** |
 | See my channels | `tdh3 channels list` | PC LINK |
 | Change channels | `tdh3 channels set 88-94 --power low` | PC LINK |
 | Back up the radio | `tdh3 eeprom backup my-radio.bin` | PC LINK |

@@ -182,6 +182,11 @@ func armed(p port, sp *spinner, stop <-chan struct{}, gone chan<- struct{}, fall
 	}
 }
 
+// doubtful is how many blocks spoiled on their way in make a finished flash worth doing again. The
+// bootloader's check is a plain sum of the 32 bytes: two flipped bits in a block pass it about one time
+// in 18, other damage about one in 280.
+const doubtful = 10
+
 // flashSteps runs flash on p and tells it in order: (PTT or power-cycle prompt,) flash mode,
 // erasing, erased, the bar. inFlash says findRadio already heard the bootloader; running, that it
 // answered REMOTE, so it may restart into flash mode on PTT. It returns when the first block
@@ -194,7 +199,7 @@ func flashSteps(p port, img []byte, inFlash, running bool) (start time.Time, err
 	}
 	listen := func() { show(stListen, caption(ambS, "switch on holding PTT")) }
 	ptt := strings.Replace(holdPTT, "PTT", ambS.Render("PTT"), 1)
-	needPTT, erasing, resent := !inFlash, false, 0
+	needPTT, erasing, resent, spoiled := !inFlash, false, 0, 0
 	var stop, gone chan struct{} // armed runs: close stop, wait for gone
 	switch {
 	case needPTT && running && restart(p):
@@ -231,7 +236,11 @@ func flashSteps(p port, img []byte, inFlash, running bool) (start time.Time, err
 			st.wait(ptt)
 			needPTT, erasing = true, false
 		case flashResent:
-			resent++
+			if resent++; resent == 20 && ui != nil { // while there's still time to stop and move the cable
+				st.warn("bad cable or hub: a port on the computer is faster")
+			}
+		case flashSpoiled:
+			spoiled++
 		}
 	}, func(f float64) {
 		if erasing {
@@ -246,7 +255,12 @@ func flashSteps(p port, img []byte, inFlash, running bool) (start time.Time, err
 	}
 	st.end()
 	if err == nil && resent > 0 {
-		warnLine(fmt.Sprintf("%d of %d blocks went more than once: this cable or hub spoils data", resent, (len(img)+31)/32))
+		holdWindow = true
+		warnLine(fmt.Sprintf("%d of %d blocks resent: bad cable or hub", resent, (len(img)+31)/32))
+	}
+	if err == nil && spoiled >= doubtful {
+		warnLine(fmt.Sprintf("%d reached the radio damaged: flash it again,", spoiled))
+		warnLine("plugged into the computer itself, with no hub")
 	}
 	return start, err
 }

@@ -147,11 +147,11 @@ func TestBackupReadsWholeEEPROMAndNeverWrites(t *testing.T) {
 func TestAckSkipsStrayBytes(t *testing.T) {
 	f := &fake{}
 	f.in.Write([]byte{0xE0, 0xA3}) // a stray byte, then the ack (block 0 once failed on the 0xE0)
-	if junk, ok := ack(f, time.Second); !ok || !bytes.Equal(junk, []byte{0xE0}) {
+	if junk, ok := ack(f, time.Second, ackSettle); !ok || !bytes.Equal(junk, []byte{0xE0}) {
 		t.Fatalf("ack = % X, %v", junk, ok)
 	}
 	f.in.Write([]byte{0xE0})
-	if _, ok := ack(f, time.Second); ok {
+	if _, ok := ack(f, time.Second, ackSettle); ok {
 		t.Fatal("no 0xA3 must not count as an ack")
 	}
 }

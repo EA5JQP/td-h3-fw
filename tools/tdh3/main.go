@@ -473,9 +473,15 @@ func main() {
 			"this flasher carries (a release's; the full transmit build, --rx for receive-only), else\n" +
 			"the newest td-h3-fw-*.bin in this folder or beside tdh3, else fw/build in a copy of the\n" +
 			"source. Shows what it will do and saves the radio's memory in backups/ if it can read it, then\n" +
-			"asks you to hold PTT: nothing changes on the radio until you do. tdh3 firmware flash IMAGE flashes any other image.",
+			"asks you to hold PTT: nothing changes on the radio until you do. tdh3 firmware flash IMAGE flashes any other image.\n" +
+			"First it looks for a newer release and updates itself to it (not with --yes or --force).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if own := builtIn(false); own != nil && !yes && !force && isTerm(os.Stdin) && isTerm(os.Stdout) {
+				if done, err := startUpdate(imageVersion("", own), port, rx); done || err != nil {
+					return err
+				}
+			}
 			path, img, err := newestImage(rx)
 			if err != nil {
 				return err
@@ -497,6 +503,9 @@ func main() {
 	if err != nil {
 		closeWait(false) // a double-clicked window keeps an error on screen; a success just ends
 		os.Exit(1)
+	}
+	if holdWindow {
+		closeWait(false)
 	}
 }
 
