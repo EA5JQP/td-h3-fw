@@ -12,7 +12,8 @@
 //                 saves it). It is only ever read here.
 //
 // Five lines a second: frequency, width, method, dBm, noise, REG_1C (its flags), squelch level, then O
-// for squelch open and T for tone heard. The RX LED follows the chip's squelch.
+// for squelch open and T for tone heard. The screen shows the same; the flashlight blinks at the start.
+// The RX LED follows the chip's squelch.
 #include "fw.h"
 #include "rf.h"
 int16_t uart_getc(void);
@@ -25,24 +26,48 @@ static __xdata uint32_t freq, typed;
 static __xdata uint8_t narrow, method, digits, frac, level, sound, mute, sleep;
 static __xdata uint16_t tone;
 
-static void put(const __code char *s) { while (*s) uart_putc(*s++); }
+// lcd.c is the whole firmware's; what it wants from the files that aren't here:
+uint8_t mirror;
+__xdata uint16_t pal[8];
+void remote_fill(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint16_t c) __reentrant { (void)x; (void)y; (void)w; (void)h; (void)c; }
+void remote_text(uint8_t x, uint8_t y, const char *s, uint8_t scale, uint16_t fg, uint16_t bg) __reentrant { (void)x; (void)y; (void)s; (void)scale; (void)fg; (void)bg; }
+void keys_text(uint8_t x, uint8_t y, const __code char *s) { (void)x; (void)y; (void)s; }
+
+static __bit on_lcd;                        // emit() fills line for show() instead of sending
+static __xdata char line[22];
+static __xdata uint8_t len, heard, last;    // bytes from the computer so far, and the last one
+
+static void emit(uint8_t c)
+{
+    if (!on_lcd) uart_putc(c);
+    else if (len < sizeof line - 1) line[len++] = c;
+}
+
+static void show(uint8_t y, uint8_t scale, uint8_t colour) __reentrant
+{
+    line[len] = 0;
+    len = 0;
+    lcd_text(1, y, line, scale, colour);
+}
+
+static void put(const __code char *s) { while (*s) emit(*s++); }
 
 static void decn(uint32_t v, uint8_t n) __reentrant          // n digits, zeros in front
 {
     char b[9];
     uint8_t i = n;
     while (i) { b[--i] = '0' + (uint8_t)(v % 10); v /= 10; }
-    while (i < n) uart_putc(b[i++]);
+    while (i < n) emit(b[i++]);
 }
 
 static void hex4(uint16_t v) __reentrant
 {
-    for (uint8_t i = 4; i; i--, v <<= 4) { uint8_t d = v >> 12; uart_putc(d < 10 ? '0' + d : 'A' - 10 + d); }
+    for (uint8_t i = 4; i; i--, v <<= 4) { uint8_t d = v >> 12; emit(d < 10 ? '0' + d : 'A' - 10 + d); }
 }
 
 static void hex2(uint8_t v) __reentrant
 {
-    for (uint8_t i = 2; i; i--, v <<= 4) { uint8_t d = v >> 4; uart_putc(d < 10 ? '0' + d : 'A' - 10 + d); }
+    for (uint8_t i = 2; i; i--, v <<= 4) { uint8_t d = v >> 4; emit(d < 10 ? '0' + d : 'A' - 10 + d); }
 }
 
 static void dump(void)
@@ -50,10 +75,10 @@ static void dump(void)
     for (uint16_t a = 0; a < 0x2000; a += 32) {
         uint8_t sum = 0;
         WDT_KICK();
-        put("e "); hex4(a); uart_putc(' ');
+        put("e "); hex4(a); emit(' ');
         if (!ee_read(a, blk, 32)) { put("no answer\r\n"); return; }
         for (uint8_t i = 0; i < 32; i++) { hex2(blk[i]); sum += blk[i]; }
-        uart_putc(' '); hex2(sum); put("\r\n");
+        emit(' '); hex2(sum); put("\r\n");
     }
 }
 
@@ -109,34 +134,58 @@ static void report(void)
     int16_t d = rf_dbm();
     uint16_t flags = rf_read(0x1C);
     LED_RX = flags & 1;
-    decn(freq / 100000UL, 3); uart_putc('.'); decn(freq % 100000UL, 5);
-    uart_putc(' '); uart_putc(narrow ? 'N' : 'W'); uart_putc(' '); uart_putc(method); uart_putc(' ');
-    if (d < 0) { uart_putc('-'); d = -d; }
+    decn(freq / 100000UL, 3); emit('.'); decn(freq % 100000UL, 5);
+    emit(' '); emit(narrow ? 'N' : 'W'); emit(' '); emit(method); emit(' ');
+    if (d < 0) { emit('-'); d = -d; }
     decn(d, 3);
     put(" dBm noise "); decn(rf_noise(), 3);
     put(" 1C="); hex4(flags);
-    put(" s"); decn(level, 1); uart_putc(' ');
-    uart_putc(flags & 1 ? 'O' : '-'); uart_putc(tone && rf_tone_heard() ? 'T' : '-');
+    put(" s"); decn(level, 1); emit(' ');
+    emit(flags & 1 ? 'O' : '-'); emit(tone && rf_tone_heard() ? 'T' : '-');
     put("\r\n");
+}
+
+// The same readings on the screen, and a clock: if it counts, the program runs.
+static void screen(void)
+{
+    int16_t d = rf_dbm();
+    uint16_t flags = rf_read(0x1C);
+    on_lcd = 1;
+    decn(freq / 100000UL, 3); emit('.'); decn(freq % 100000UL, 5); show(30, 2, P_FG);
+    if (d < 0) { emit('-'); d = -d; }
+    decn(d, 3); put(" dBm "); emit(flags & 1 ? 'O' : '-'); show(52, 2, P_OK);
+    put("CHIP "); hex4(rf_read(0x00)); put("  FLAGS "); hex4(flags); show(78, 1, P_FG);
+    put("METHOD "); emit(method); put("  "); emit(narrow ? 'N' : 'W'); put("  SQL "); decn(level, 1); show(90, 1, P_FG);
+    put("USB IN "); decn(heard, 3); put("  LAST "); hex4(last); show(102, 1, P_FG);
+    put("RUNNING "); decn(now() / 200, 3); put(" s"); show(114, 1, P_ACC);
+    on_lcd = 0;
 }
 
 void main(void)
 {
     uint16_t t;
+    uint8_t n = 0;
     int16_t c;
     sys_init();
+    on_lcd = 0; len = heard = last = mirror = text_pad = 0;
+    LAMP = 1; delay_ms(300); LAMP = 0;      // the first sign of life: the flashlight blinks
+    LCD_BL = 1;
+    pal[P_BG] = 0x0010; pal[P_FG] = 0xFFFF; pal[P_OK] = 0x07E0; pal[P_ACC] = 0xFD20;
+    LCD_CS = 0;
+    lcd_init();
+    lcd_text(1, 4, "TD-H8 RX TEST", 1, P_ACC);
     put("\r\nTD-H8 RX test, chip ");
     rf_init();
     hex4(rf_read(0x00));
     put("\r\n");
-    freq = 14550000UL; narrow = 0; method = 'f'; level = 5; tone = 0; sound = 0;
+    freq = 14550000UL; narrow = 0; method = 'f'; level = 5; tone = 0; sound = mute = sleep = 0;   // XDATA isn't cleared at power-on
     clear();
     tune('f');
     t = now();
     for (;;) {
         WDT_KICK();
-        if ((c = uart_getc()) >= 0) key(c);
+        if ((c = uart_getc()) >= 0) { heard++; last = c; key(c); }
         AMP_ON = sound && rf_sql_open() && (!tone || rf_tone_heard());
-        if ((uint16_t)(now() - t) >= 40) { t = now(); report(); }
+        if ((uint16_t)(now() - t) >= 40) { t = now(); report(); if (!n--) { n = 4; screen(); } }   // the screen once a second: it takes a while
     }
 }

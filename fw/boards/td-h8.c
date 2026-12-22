@@ -92,6 +92,6 @@ void sys_init(void)
     BRTCON |= 0x80;
     PS_RXD1 = 0x11;
     P11CFG = 2; P13CFG = 2;
-    rx_in = rx_out = 0;
+    rx_in = rx_out = 0; ticks = 0;
     EA = 1;
 }

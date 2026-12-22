@@ -347,7 +347,8 @@ init values. Crop the rendered page to read a region by eye.
 ## TD-H8
 
 The same MCU with other pins, an AT1846S for the BK4819 and a 160 x 128 screen. Receive only so far: the
-build refuses to compile without `-DNO_TX`. Not run on a radio yet, only in `tools/emu_h8.py`.
+build refuses to compile without `-DNO_TX`. It receives on a real TD-H8, on both slots (2026-12-22); the rest of
+its checks are `tools/emu_h8.py`'s.
 
 - `make -C fw h8`: `build/td-h8-rxtest.bin`, a small receive test over USB-C (keys at the top of
   `fw/h8_rxtest.c`), which also reads the EEPROM out for `tools/h8backup.py`. `make -C fw test-h8rx` tests it.
@@ -364,6 +365,10 @@ and KEY LIGHT, as the backlight only goes on and off; FM radio, VOX, DTMF, CALL 
 `tdh3`'s channel, settings and restore commands know the TD-H3's EEPROM map only. The TD-H8 answers another hello
 (HARDWARE.md, EEPROM), so they can't reach it. `tdh3 firmware flash FILE` doesn't use that; `tdh3 update` would
 install the TD-H3's firmware.
+
+To flash a TD-H8, switch it on holding the **flashlight key**, not PTT as `tdh3` says (nicsure's TDH3Flash gives the
+same key). PTT is on the line the radio receives on over USB-C (P1.1): with PTT held, `tdh3` stopped with
+"unexpected 0x00 during handshake".
 
 ## SDCC traps
 

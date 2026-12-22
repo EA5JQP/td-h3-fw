@@ -72,11 +72,11 @@ test: all rxonly
 # TD-H8 (boards/td-h8.*): so far a receive-only test program for its AT1846S driver, over USB-C.
 #   make h8        -> build/td-h8-rxtest.bin. It has no transmit code.
 #   make test-h8rx -> build it and run fw/test_h8.py
-H8SRC = h8_rxtest.c boards/td-h8.c rf_at1846s.c eeprom.c
+H8SRC = h8_rxtest.c boards/td-h8.c rf_at1846s.c eeprom.c lcd.c
 h8: build/td-h8-rxtest.bin
 build/td-h8-rxtest.bin: $(H8SRC) rf.h fw.h hw.h boards/td-h8.h Makefile
 	@mkdir -p build/td-h8-rxtest
-	@for f in $(H8SRC); do $(SDCC) $(CFLAGS) -I. -DBOARD_TD_H8 -DNO_TX -c $$f -o build/td-h8-rxtest/ || exit 1; done
+	@for f in $(H8SRC); do $(SDCC) $(H8FLAGS) -c $$f -o build/td-h8-rxtest/ || exit 1; done
 	$(SDCC) $(CFLAGS) $(addprefix build/td-h8-rxtest/,$(notdir $(H8SRC:.c=.rel))) -o build/td-h8-rxtest/fw.ihx
 	@grep -Eq '00000000 +l_XINIT' build/td-h8-rxtest/fw.map || { echo "initialized XDATA found: use plain assignments"; exit 1; }
 	$(MAKEBIN) -s 63488 -p build/td-h8-rxtest/fw.ihx $@
