@@ -69,6 +69,10 @@ test: all rxonly
 	$(PY) test_fw.py $(T)
 	$(if $(T)$(NOBUDGET),,@$(MAKE) -s cref >/dev/null && python3 ../tools/budget.py)
 
+# The TD-H8's emulator (tools/emu_h8.py): needs no build, and boots stock H8 when it is in stock/.
+test-h8:
+	$(PY) ../tools/test_emu_h8.py $(T)
+
 # What each scarce resource has left and what a byte of it is worth (DEVELOPING.md, Hardware budget).
 # The stack figure comes from the last full make test; cref keeps the ASM=1 saving current.
 budget: all rxonly cref
@@ -118,4 +122,4 @@ bump:
 clean:
 	rm -rf build
 
-.PHONY: all rxonly cref asm test budget screenshots demo wiki bump clean
+.PHONY: all rxonly cref asm test test-h8 budget screenshots demo wiki bump clean

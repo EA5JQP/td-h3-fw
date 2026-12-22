@@ -1,6 +1,9 @@
 """Minimal 8051 core plus TD-H3 peripheral models, for running the firmware on a PC.
 
-Models: BK4819 3-wire bus (P5.2-P5.4), LCD over SPI (SPDR, D/C on P0.6), AT24C64 on
+MCU is the chip (core, timers, UARTs, ADC, SPI, watchdog) and the AT24C64; a board is a subclass that
+wires the pins: CPU here is the TD-H3, H8 in emu_h8.py the TD-H8, which has the same MCU.
+
+The TD-H3 board models: BK4819 3-wire bus (P5.2-P5.4), LCD over SPI (SPDR, D/C on P0.6), AT24C64 on
 bit-banged I2C (SCL P1.6, SDA P5.0), keypad matrix, ADC, UART1, Timer0/1 interrupts.
 Any write to the flash controller SFRs (0xFB-0xFF) raises: firmware must never touch them.
 Timing is not cycle-accurate: Timer0 fires every TICK instructions.
@@ -236,7 +239,12 @@ for _a in (0x81, 0x87, 0x88, 0x90, 0x96, 0x97, 0x98, 0x99, 0xA1, 0xA3, 0xA5, 0xA
     HOOKED[_a] = 1
 
 
-class CPU:
+class MCU:
+    """The TA3782F and its EEPROM, no pins. A board subclass sets HOOKED and DC and has ext_inputs(),
+    what the pins of a port read as inputs, and pins(a), called after a write to a HOOKED SFR a."""
+    HOOKED = HOOKED            # SFRs whose write reaches wr(): a board adds the ports it watches
+    DC = 6                     # the P0 bit wired to the LCD's data/command line
+
     def __init__(self, code, eeprom=None):
         self.code = bytearray(code) + bytearray(65536 - len(code))
         self.iram = bytearray(256)
@@ -246,15 +254,13 @@ class CPU:
         self.restart()
         self.sp_max = 7        # deepest the stack went: internal RAM ends at 0xFF
         self.resets = []       # BOOTCON (XSFR 0xF691) at each software reset: 0x55 the loader, 0xAA the app
-        self.bk, self.ee, self.fm = BK4819(), EEPROM(eeprom), I2CSniffer()
+        self.ee = EEPROM(eeprom)
         self.uart0_out, self.uart0_in, self.uart0_t = bytearray(), bytearray(), 0
         self.lcd = []          # (is_data, byte)
         self.uart_out, self.uart_in = bytearray(), bytearray()
         self.key = None
         self.adc = 3500
         self.wdt_kicks = 0
-        self.bk_sda = 1
-        self._sck = 0
         self.t1_count = 0
         self.strict_ri = False   # raise on MOVX @Ri: P2 paging on this MCU is unverified
         self.adc_pending = False
@@ -275,33 +281,10 @@ class CPU:
 
     # ---- memory ----
     def ext_inputs(self, port):
-        v = 0xFF
-        if port == 0x80 or port == 0xA0:
-            if self.key:
-                # key: one name, or a tuple held together (PTT and a digit). A side key grounds its column.
-                # A row drives its key's column low only as an output at 0; a row that is an input reads
-                # its pull-up (P0UP 0xF00A, P2UP 0xF02A), or 0 floating, or 0 through a key whose column is grounded.
-                held = [KEYS[k] for k in ((self.key,) if isinstance(self.key, str) else self.key)]
-                gnd = {c for r, c in held if r is None}
-                for r, c in held:
-                    if r is None:
-                        if port == 0xA0: v &= ~(1 << (3 + c))
-                        continue
-                    p, b = ROWBITS[r]
-                    if self.sfr[PORTS[p]] >> b & 1:
-                        if not self.sfr[p] >> b & 1 and port == 0xA0: v &= ~(1 << (3 + c))
-                    elif c in gnd and port == p: v &= ~(1 << b)
-            # rows that are inputs (TRIS bit 0) with no pull-up float and read 0: R1-R4 are P0.3-P0.0, R5-R6 P2.7-P2.6
-            if port == 0x80:
-                v &= ~(~self.sfr[0x9A] & ~self.xram[0xF00A] & 0x0F)
-            else:
-                v &= ~(~self.sfr[0xA2] & ~self.xram[0xF02A] & 0xC0)
-        elif port == 0xD8:
-            if not self.bk_sda:
-                v &= ~0x04
-            if not self.ee.drive:
-                v &= ~0x01
-        return v
+        return 0xFF
+
+    def pins(self, a):
+        pass
 
     def rd(self, a, rmw=False):
         if a < 0x80:
@@ -345,7 +328,7 @@ class CPU:
             self.wdt_kicks += 1
             self.sfr[0x97] &= ~1
         elif a == 0xEE:  # SPDR
-            self.lcd.append((self.sfr[0x80] >> 6 & 1, v))
+            self.lcd.append((self.sfr[0x80] >> self.DC & 1, v))
             self.sfr[0xED] |= 0x80
         elif a == 0x99:  # SBUF0, Bluetooth UART
             self.uart0_out.append(v)
@@ -363,25 +346,7 @@ class CPU:
             self.sfr[0xDD], self.sfr[0xDC] = self.adc >> 4, (self.adc & 15) << 4
             self.sfr[0xB2] |= 0x10      # EIF2 ADC flag
             self.adc_pending = True
-        if a in (0xD8, 0xA5, 0x90, 0xA1):
-            self.pins()
-        if a in (0xB0, 0xA3):
-            p3, t3 = self.sfr[0xB0], self.sfr[0xA3]
-            self.fm.lines(p3 >> 7 & 1, (p3 >> 6 & 1) if t3 & 0x40 else 1)
-
-    def pins(self):
-        p5, t5, p1 = self.sfr[0xD8], self.sfr[0xA5], self.sfr[0x90]
-        scn, sck, sda = p5 >> 3 & 1, p5 >> 4 & 1, p5 >> 2 & 1
-        if scn:
-            self.bk.deselect()
-            self.bk_sda = 1
-        elif sck and not self._sck:
-            b = self.bk.edge(scn, True, sda if t5 & 0x04 else 1)
-            if b is not None:
-                self.bk_sda = b
-        self._sck = sck
-        ee_sda = (p5 & 1) if t5 & 0x01 else 1
-        self.ee.lines(p1 >> 6 & 1, ee_sda & self.ee.drive)
+        self.pins(a)
 
     def rx(self, a):
         return self.xram[a]
@@ -409,7 +374,7 @@ class CPU:
     def _wd(self, a, v, pc):
         if a < 0x80:
             self.iram[a] = v & 0xFF
-        elif HOOKED[a]:
+        elif self.HOOKED[a]:
             self.pc = pc
             self.wr(a, v)
             return self.pc
@@ -423,7 +388,7 @@ class CPU:
             self.iram[a] = self.iram[a] | m if v else self.iram[a] & ~m
             return pc
         a = b & 0xF8
-        if HOOKED[a]:
+        if self.HOOKED[a]:
             self.pc = pc
             self.wbit(b, v)
             return self.pc
@@ -910,3 +875,59 @@ class CPU:
                 self.pc = (pc - 1) & 0xFFFF
                 raise Halt('unimplemented opcode 0x%02X at 0x%04X' % (o, (pc - 2) & 0xFFFF))
         self.pc = pc
+
+
+class CPU(MCU):
+    """The TD-H3 board."""
+    def __init__(self, code, eeprom=None):
+        super().__init__(code, eeprom)
+        self.bk, self.fm = BK4819(), I2CSniffer()
+        self.bk_sda = 1
+        self._sck = 0
+
+    def ext_inputs(self, port):
+        v = 0xFF
+        if port == 0x80 or port == 0xA0:
+            if self.key:
+                # key: one name, or a tuple held together (PTT and a digit). A side key grounds its column.
+                # A row drives its key's column low only as an output at 0; a row that is an input reads
+                # its pull-up (P0UP 0xF00A, P2UP 0xF02A), or 0 floating, or 0 through a key whose column is grounded.
+                held = [KEYS[k] for k in ((self.key,) if isinstance(self.key, str) else self.key)]
+                gnd = {c for r, c in held if r is None}
+                for r, c in held:
+                    if r is None:
+                        if port == 0xA0: v &= ~(1 << (3 + c))
+                        continue
+                    p, b = ROWBITS[r]
+                    if self.sfr[PORTS[p]] >> b & 1:
+                        if not self.sfr[p] >> b & 1 and port == 0xA0: v &= ~(1 << (3 + c))
+                    elif c in gnd and port == p: v &= ~(1 << b)
+            # rows that are inputs (TRIS bit 0) with no pull-up float and read 0: R1-R4 are P0.3-P0.0, R5-R6 P2.7-P2.6
+            if port == 0x80:
+                v &= ~(~self.sfr[0x9A] & ~self.xram[0xF00A] & 0x0F)
+            else:
+                v &= ~(~self.sfr[0xA2] & ~self.xram[0xF02A] & 0xC0)
+        elif port == 0xD8:
+            if not self.bk_sda:
+                v &= ~0x04
+            if not self.ee.drive:
+                v &= ~0x01
+        return v
+
+    def pins(self, a):
+        if a in (0xD8, 0xA5, 0x90, 0xA1):
+            p5, t5, p1 = self.sfr[0xD8], self.sfr[0xA5], self.sfr[0x90]
+            scn, sck, sda = p5 >> 3 & 1, p5 >> 4 & 1, p5 >> 2 & 1
+            if scn:
+                self.bk.deselect()
+                self.bk_sda = 1
+            elif sck and not self._sck:
+                b = self.bk.edge(scn, True, sda if t5 & 0x04 else 1)
+                if b is not None:
+                    self.bk_sda = b
+            self._sck = sck
+            ee_sda = (p5 & 1) if t5 & 0x01 else 1
+            self.ee.lines(p1 >> 6 & 1, ee_sda & self.ee.drive)
+        elif a in (0xB0, 0xA3):
+            p3, t3 = self.sfr[0xB0], self.sfr[0xA3]
+            self.fm.lines(p3 >> 7 & 1, (p3 >> 6 & 1) if t3 & 0x40 else 1)

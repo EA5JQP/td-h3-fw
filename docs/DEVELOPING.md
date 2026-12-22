@@ -10,7 +10,8 @@ How to build, emulate, test and reverse-engineer this firmware. Hardware facts l
 | `fw/` | the firmware (SDCC C), `Makefile`, `test_fw.py` |
 | `fw/asm/` | hand-written assembly of the biggest functions, one per file (Assembly) |
 | `tools/asmdiff.py` | calls each asm function and its C original with the same inputs and compares (Assembly) |
-| `tools/emu51.py` | 8051 core plus TD-H3 peripheral models |
+| `tools/emu51.py` | 8051 core (`MCU`) plus TD-H3 peripheral models (`CPU`) |
+| `tools/emu_h8.py` | the TD-H8 board on the same core: AT1846S, 160x128 screen, keypad; `make -C fw test-h8` checks it |
 | `tools/dis51.py` | disassembler with CMS8S6990 SFR names |
 | `tools/stockcalls.py` | constant arguments at every call of a stock function |
 | `tools/schpins.py` | chip pin to net map from the schematic PDF |
