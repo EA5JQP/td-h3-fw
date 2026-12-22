@@ -92,21 +92,24 @@ static const __code uint8_t save_ms[] = {0, 24, 48, 96};  // battery saver sleep
 // segments 442-445 and 447-450 pair 5 MHz apart (442-445 out +5, 447-450 out -5). GMRS repeater
 // outputs 462.550-462.725, inputs 5 MHz up. Each repeater range lies inside a band, so a search
 // from 0 always stops at the band first.
+#ifdef BOARD_TD_H8                          // IARU Region 1's: 0.6 MHz down on 2 m, 7.6 down on 70 cm; PMR446 to listen to
 static const __code uint32_t bands[][2] = {
-#ifdef HAS_AM
-    {10800000, 13700000},
-#endif
-    {14400000, 14800000}, {15600000, 16200000}, {16240000, 16255000},
+    {14400000, 14600000}, {15600000, 16200000}, {43000000, 44000000}, {44600625, 44619375},
+    {14560000, 14578750}, {43865000, 43942500},
+};
+#define ARS_SH(b) 2                         // all of them down
+static const __code char *const __code band_s[] = {"2M", "MARINE", "70CM", "PMR"};
+#else
+static const __code uint32_t bands[][2] = {
+    {10800000, 13700000}, {14400000, 14800000}, {15600000, 16200000}, {16240000, 16255000},
     {42000000, 45000000}, {46255000, 46272500}, {46755000, 46772500},
     {14510000, 14550000}, {14661000, 14697000}, {14700000, 14739000}, {44200000, 44499999},
     {44700000, 45000000}, {46255000, 46272500},
 };
 #define ARS_UP 0x2C                         // which of them shift up: 147.0, 442-445, GMRS
-static const __code char *const __code band_s[] = {
-#ifdef HAS_AM
-    "AIR",
+#define ARS_SH(b) ((uint8_t)ARS_UP >> (uint8_t)(b) & 1 ? 1 : 2)
+static const __code char *const __code band_s[] = {"AIR", "2M", "MARINE", "WX", "70CM", "GMRS", "GMRS"};
 #endif
-    "2M", "MARINE", "WX", "70CM", "GMRS", "GMRS"};
 #define NBANDS (sizeof band_s / sizeof *band_s)
 static int8_t range_of(uint32_t f, uint8_t i) __reentrant
 {
@@ -303,7 +306,7 @@ typedef char cfg_layout[O(tot) == 7 && O(act) == 13 && O(txb) == 17 && O(fcal) =
 static uint8_t ch_uhf(void) { return ch.rx >= 30000000UL; }   // the tuned frequency is 300 MHz or more
 // OFFSET per band, as the big rigs keep it: cfg.off[0] under 300 MHz, [1] from 300 MHz up, in 50 kHz steps
 // (0.05-12.75 MHz). 0, what older settings hold, means the band's standard: 0.6 or 5.0 MHz.
-static uint8_t off_n(uint8_t u) __reentrant { uint8_t v = cfg.off[u]; return v ? v : u ? 100 : 12; }
+static uint8_t off_n(uint8_t u) __reentrant { uint8_t v = cfg.off[u]; return v ? v : u ? OFF_UHF : 12; }
 static uint32_t off_d(uint8_t n) __reentrant { return (uint32_t)n * 5000; }   // n steps in 10 Hz
 
 static uint8_t item_get(uint8_t i) __reentrant
@@ -322,7 +325,7 @@ static void item_set(uint8_t i, uint8_t v) __reentrant
 static void slot_reset(uint8_t i)   // VFO on the 2 m (A) or 70 cm (B) calling frequency
 {
     __xdata slot_t *x = &cfg.s[i];
-    x->vfo = i ? 44600000UL : VFO_A; x->mem = 0; x->chn = 1;
+    x->vfo = i ? VFO_B : VFO_A; x->mem = 0; x->chn = 1;
 }
 
 static uint8_t nxt(uint8_t n, int8_t d) __reentrant { return chan_next(n, d, 0, 0); }
@@ -426,7 +429,11 @@ static void tx_prefs(void)                  // the settings radio.c, bk4819.c an
     mic_gain = cfg.mic;
     bk_att = cfg.att;
     bk_opt = CFGB[9];
+#ifdef BOARD_TD_H8
+    tx_bands = TXB_HAM;                     // all it transmits on, whatever a TD-H3 menu left there
+#else
     tx_bands = cfg.txb;
+#endif
     bk_vox = cfg.vox ? vox_thr[cfg.vox - 1] : 0;
 }
 
@@ -465,9 +472,11 @@ static void fill_ch(uint8_t i) __reentrant
             b = range_of(ch.rx, NBANDS) - NBANDS;
             // GMRS: only the 8 main channels have repeaters; the interstitials 12.5 kHz between them are
             // simplex. In 10 Hz units the main channels are multiples of 4 and the interstitials 2 more.
+#ifndef BOARD_TD_H8
             if (b == 5 && (uint8_t)ch.rx & 3) b = -1;
-            sh = b < 0 ? 0 : (uint8_t)ARS_UP >> (uint8_t)b & 1 ? 1 : 2;
-            o = u ? 100 : 12;               // the band's standard: 0.6 or 5.0
+#endif
+            sh = b < 0 ? 0 : ARS_SH(b);
+            o = u ? OFF_UHF : 12;               // the band's standard: 0.6 or 5.0
         }
         {
             uint32_t d = sh ? off_d(o) : 0;   // sh: 0 simplex, 1 up, 2 down
@@ -1093,7 +1102,7 @@ static void menu_value(uint8_t i) __reentrant   // into the back half of buf, VA
 #define M_ACT(i) ((i) >= M_GLINK && (i) <= M_DEL || (i) == M_PC || (uint8_t)((i) - M_DTMF) < 2)   // DTMF CODES, CALL ID
 #ifdef MENU_HIDES
 // What the TD-H8 has no part for, or not yet (docs/DEVELOPING.md). Items keep their numbers.
-static const __code uint8_t hidden_items[] = {M_ATT, M_COMP, M_NAR, M_MODE, M_TAIL, M_MIC, M_VOX, M_VOXD, M_DTMF, M_CALL,
+static const __code uint8_t hidden_items[] = {M_ATT, M_COMP, M_NAR, M_MODE, M_TXB, M_TAIL, M_MIC, M_VOX, M_VOXD, M_DTMF, M_CALL,
     M_FF, M_FM, M_WXM, M_DIM, M_BRIGHT, M_KEYL, M_WX};      // in the menu's order
 static uint8_t hid_under(uint8_t i) __reentrant
 {

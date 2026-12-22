@@ -81,19 +81,20 @@ build/td-h8-rxtest.bin: $(H8SRC) rf.h fw.h hw.h boards/td-h8.h Makefile
 	@grep -Eq '00000000 +l_XINIT' build/td-h8-rxtest/fw.map || { echo "initialized XDATA found: use plain assignments"; exit 1; }
 	$(MAKEBIN) -s 63488 -p build/td-h8-rxtest/fw.ihx $@
 	@echo "$@: $$(stat -c %s $@) bytes"
-#   make h8fw      -> build/td-h8-rx.bin, the whole firmware for the TD-H8, receive only
-#   make test-h8fw -> build it and run fw/test_h8fw.py
+#   make h8fw      -> the whole firmware for the TD-H8: build/td-h8.bin, and build/td-h8-rx.bin, receive only
+#   make test-h8fw -> build them and run fw/test_h8fw.py
 H8FW = main.c sys.c lcd.c keys.c radio.c scan.c clone.c remote.c eeprom.c glyphs.c tones.c help.c bk_at1846s.c \
        rf_at1846s.c boards/td-h8-io.c
 H8CDEFS := $(shell python3 ../tools/asmcheck.py defs 0 "")   # all C: the asm is for the TD-H3's pins
-H8FLAGS = $(filter-out $(CDEFS),$(CFLAGS)) $(H8CDEFS) -DNO_TX -I. -DBOARD_TD_H8
-h8fw: build/td-h8-rx.bin
-build/td-h8-rx.bin: $(H8FW) fw.h rf.h hw.h boards/td-h8.h build/version Makefile
-	@mkdir -p build/td-h8-rx
-	@printf '%s\n' $(H8FW) | xargs -P 4 -I @ $(SDCC) $(H8FLAGS) -c @ -o build/td-h8-rx/
-	$(SDCC) $(H8FLAGS) $(addprefix build/td-h8-rx/,$(notdir $(H8FW:.c=.rel))) -o build/td-h8-rx/fw.ihx
-	@grep -Eq '00000000 +l_XINIT' build/td-h8-rx/fw.map || { echo "initialized XDATA found: use plain assignments"; exit 1; }
-	$(MAKEBIN) -s 63488 -p build/td-h8-rx/fw.ihx $@
+H8FLAGS = $(filter-out $(CDEFS),$(CFLAGS)) $(H8CDEFS) $(H8RX) -I. -DBOARD_TD_H8
+build/td-h8-rx.bin build/td-h8-rxtest.bin: H8RX = -DNO_TX
+h8fw: build/td-h8.bin build/td-h8-rx.bin
+build/td-h8.bin build/td-h8-rx.bin: build/%.bin: $(H8FW) fw.h rf.h hw.h boards/td-h8.h build/version Makefile
+	@mkdir -p build/$*
+	@printf '%s\n' $(H8FW) | xargs -P 4 -I @ $(SDCC) $(H8FLAGS) -c @ -o build/$*/
+	$(SDCC) $(H8FLAGS) $(addprefix build/$*/,$(notdir $(H8FW:.c=.rel))) -o build/$*/fw.ihx
+	@grep -Eq '00000000 +l_XINIT' build/$*/fw.map || { echo "initialized XDATA found: use plain assignments"; exit 1; }
+	$(MAKEBIN) -s 63488 -p build/$*/fw.ihx $@
 	@echo "$@: $$(stat -c %s $@) bytes of 63488"
 test-h8fw: h8fw
 	$(PY) test_h8fw.py $(T)

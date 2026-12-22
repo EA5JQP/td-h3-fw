@@ -22,9 +22,13 @@ uint8_t tx_bands;
 #ifndef NO_TX
 typedef struct { uint8_t b; uint32_t lo, span; } txr_t;   // lo to lo + span, for the services in b
 static const __code txr_t txr[] = {
+#ifdef BOARD_TD_H8                          // the ham bands of IARU Region 1, and nothing else
+    {TXB_HAM, MHZ(144), MHZ(2)}, {TXB_HAM, MHZ(430), MHZ(10)},
+#else
     {TXB_HAM, MHZ(144), MHZ(4)}, {TXB_HAM, MHZ(420), MHZ(30)}, {TXB_GMRS | TXB_FRS, 46255000, 17500},
     {TXB_MURS, 15182000, 0}, {TXB_MURS, 15188000, 0}, {TXB_MURS, 15194000, 0}, {TXB_MURS, 15457000, 0},
     {TXB_MURS, 15460000, 0},
+#endif
 };
 #endif
 uint8_t tx_allowed(uint32_t f) __reentrant
@@ -36,11 +40,13 @@ uint8_t tx_allowed(uint32_t f) __reentrant
     uint8_t b = tx_bands;
     for (const __code txr_t *r = txr; r != txr + sizeof txr / sizeof *txr; r++)
         if (b & r->b && f - r->lo <= r->span) return 1;   // one compare: f - lo wraps high under lo
+#ifndef BOARD_TD_H8
     if (f - 46755000UL <= 17500) {        // 467: GMRS inputs on the 25 kHz raster, FRS 8-14 halfway between
         uint16_t m = f - 46755000UL;
         while (m >= 2500) m -= 2500;      // % 2500 (0-17500 here) without the modulo routine
         if (b & TXB_GMRS && !m || b & TXB_FRS && m == 1250) return 1;
     }
+#endif
     return 0;
 #endif
 }
@@ -341,6 +347,8 @@ uint8_t radio_tx(uint8_t on) __reentrant
         else { bk_write(0x51, 0x903E); bk_write(0x07, 0x046F); }   // 55 Hz: 0x046F = 55 x 20.64888
         delay_ms(250);
     }
+#elif !defined NO_TX
+    rf_tx_end();
 #endif
     apc(0);
     delay_ms(20);

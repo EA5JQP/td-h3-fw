@@ -1,5 +1,4 @@
-// TD-H8: what sys.c, keys.c and fm.c do with the TD-H3's own pins. Receive only: nothing here can turn a
-// transmit path or the PA's bias on.
+// TD-H8: what sys.c, keys.c and fm.c do with the TD-H3's own pins.
 #include "fw.h"
 
 void ports_init(void)
@@ -9,12 +8,21 @@ void ports_init(void)
     P0 = 0x08; P1 = 0xFA; P2 = 0x10; P3 = 0x7F; P4 = 0x36; P5 = 0x00;
     P0TRIS = 0xFC; P1TRIS = 0x0D; P2TRIS = 0x7E; P3TRIS = 0x60; P4TRIS = 0xFE; P5TRIS = 0x3A;
     P40CFG = 1;                             // battery sense is analog
+#ifndef NO_TX                               // PWM1 -> P0.2, the PA's bias, as stock sets it: period 200, 0 now
+    PWMCON = 0; PWMOE |= 2; PWM01PSC = 5; PWMLOADEN |= 2; PWMPINV &= ~2;
+    PWM1DIV = 0; PWMCNTM |= 2; PWMP1H = 0; PWMP1L = 200; PWMD1H = 0; PWMD1L = 0; PWMCNTE |= 2;
+    P02CFG = 5;
+#endif
 }
 
 void backlight(uint8_t duty) __reentrant { LCD_BL = duty != 0; }    // on or off: stock never dims it
 void torch_pwm(uint8_t duty) __reentrant { LAMP = duty != 0; }      // the same for the flashlight
 void key_light(uint8_t duty) __reentrant { (void)duty; }
+#ifdef NO_TX
 void apc(uint8_t duty) __reentrant { (void)duty; }                  // P0.2 stays low
+#else
+void apc(uint8_t duty) __reentrant { PWMCNTE &= ~2; PWMD1L = duty; PWMCNTE |= 2; }
+#endif
 void voice(uint8_t n) __reentrant { (void)n; }                      // ponytail: not looked at yet
 
 void fm_off(void) { }                       // ponytail: the BK1080 comes later; it powers up off
@@ -65,6 +73,6 @@ uint8_t key_scan(void)
     if (!c && k != K_SIDE1) ptt_ok = 1;
     else if (!ptt_ok) return K_NONE;        // still held from power-on
     if (c && loader_armed) remote_loader();
-    ptt_key = c && k < K_PTT ? k : K_NONE;
+    ptt_key = K_NONE;                       // ponytail: no DTMF from the AT1846S yet, so none is shown as sent
     return c ? K_PTT : k;
 }

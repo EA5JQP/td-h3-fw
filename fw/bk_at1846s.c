@@ -20,6 +20,9 @@ void bk_tone(uint16_t t) __reentrant { tone = t == TONE_1050 ? 0 : t; }
 // Level 0 is main.c's to hold open: the chip's squelch then still tells a carrier, at level 1.
 void bk_squelch(uint8_t l, uint8_t vhf, uint8_t narrow) __reentrant { (void)vhf; nar = narrow; level = l ? l : 1; }
 void bk_rx_on(void) { rf_tune(freq, nar, level, tone); }
+#ifndef NO_TX
+void bk_tx_on(void) { rf_tx(freq, tone); }
+#endif
 void bk_af(uint8_t on) __reentrant { rf_mute(!on); }
 void bk_sleep(void) { rf_sleep(); }
 

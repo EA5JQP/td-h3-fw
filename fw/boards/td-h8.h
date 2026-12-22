@@ -3,6 +3,7 @@
 #ifndef TD_H8_H
 #define TD_H8_H
 
+#define P02CFG XREG(0xF002)
 #define P43CFG XREG(0xF043)
 
 __sbit __at(0x83) LCD_RST;   // P0.3
@@ -29,9 +30,6 @@ __sbit __at(0xD9) LAMP;      // P5.1
 __sbit __at(0xDB) AMP_ON;    // P5.3
 
 // What the shared code needs to know of a board, as hw.h has it for the TD-H3
-#ifndef NO_TX
-#error "the TD-H8 build is receive only so far: build it with -DNO_TX"
-#endif
 #define RF_AT1846S                          // bk_at1846s.c on rf_at1846s.c
 #define RX_MIN 13700000UL                   // the AT1846S has no AM, so the air band and what is under it are left out
 #define RX_MIN_S "137"
@@ -46,6 +44,8 @@ __sbit __at(0xDB) AMP_ON;    // P5.3
 #define BATT_UV_PER_COUNT 3115UL            // 7970 mV read 2559, measured on one radio
 #define BOARD_NAME "TD-H8"
 #define VFO_A 14550000UL                    // the 2 m calling frequency outside the Americas
+#define VFO_B 43350000UL                    // and 70 cm's
+#define OFF_UHF 152                         // OFFSET's standard on 70 cm, 50 kHz steps: 7.6 MHz
 #define MENU_HIDES                          // main.c menu_hidden: items this board hasn't got
 #define HIDDEN(i) menu_hidden(i)
 #define HID_UNDER(i) hid_under(i)

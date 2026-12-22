@@ -1,4 +1,5 @@
-"""Runs the TD-H8 firmware (receive only) in tools/emu_h8.py: make -C fw test-h8fw.
+"""Runs the TD-H8 firmware in tools/emu_h8.py: make -C fw test-h8fw. The transmit tests, tx_*, run build/td-h8.bin,
+the rest the receive-only image.
 
     python3 test_h8fw.py scan menu         # only the tests whose names contain these words
 """
@@ -13,6 +14,7 @@ from emu_h8 import H8, png  # noqa: E402
 from test_fw import bcd, press, longpress, symbol  # noqa: E402
 
 FW = os.path.join(HERE, 'build', 'td-h8-rx.bin')
+FW_TX = os.path.join(HERE, 'build', 'td-h8.bin')
 CHANS = {1: (14550000, None, 'CALL2M'), 2: (43350000, 885, 'UHF88'), 12: (44610000, 0o23, 'DCS23')}
 
 
@@ -24,6 +26,33 @@ class Board(H8):
             assert self.icount < 200 or self.sfr[0xB0] & 0x60 == 0x60, 'a TX path is on at PC %04X' % self.pc
         if a == 0xA0:
             assert not self.rf.regs.get(0x30, 0) & 0x40, 'REG_30 has TX on at PC %04X' % self.pc
+
+
+class TxBoard(H8):
+    """What must hold at every instant, transmitting or not: one RF path at most, a TX path only with the chip's
+    transmitter on, in the right band and inside the ham bands, the PA biased only through it, the speaker off
+    but for a beep."""
+    peak, amp = 0, None                     # amp: since when, for TX TIMEOUT's 0.12 s beep
+    def pins(self, a):
+        super().pins(a)
+        if self.icount < 200: return
+        p, on = self.levels(), [n for n in ('UTX_P', 'VTX_P', 'URX_P', 'VRX_P') if not self.levels()[n]]
+        assert len(on) < 2, 'paths %s together at PC %04X' % (on, self.pc)
+        tx = on and 'TX' in on[0]
+        if tx:
+            f = self.rf.freq()
+            assert self.rf.tx_on, 'a TX path without the transmitter at PC %04X' % self.pc
+            assert 14400000 <= f <= 14600000 and on == ['VTX_P'] or 43000000 <= f <= 44000000 and on == ['UTX_P'], (on, f)
+            if not p['AMP']: self.amp = None
+            elif self.amp is None: self.amp = self.icount
+            assert self.amp is None or self.icount - self.amp < 200_000, 'the speaker is on while transmitting'
+        self.duty()
+    def duty(self):
+        d = self.xram[0xF142]
+        self.peak = max(self.peak, d)
+        p = self.levels()
+        assert not d or not (p['UTX_P'] and p['VTX_P']), 'the PA is biased (%d) with no TX path at PC %04X' % (d, self.pc)
+        return d
 
 
 def eeprom(vfo=True):
@@ -45,12 +74,12 @@ def eeprom(vfo=True):
     return ee
 
 
-def boot(ee=None, key=None):
-    c = Board(open(FW, 'rb').read(), ee or eeprom())
+def boot(ee=None, key=None, fw=FW):
+    c = (Board if fw == FW else TxBoard)(open(fw, 'rb').read(), ee or eeprom())
     c.uart_baud = 38400
     c.key = key
-    c.key_held_at = symbol(FW, '_key_held')
-    scan = symbol(FW, '_key_scan')
+    c.key_held_at = symbol(fw, '_key_held')
+    scan = symbol(fw, '_key_scan')
     assert c.run(30_000_000, until=lambda: c.pc == scan), 'boot never reached the main loop (pc %04X)' % c.pc
     c.run(4_000_000)
     return c
@@ -212,7 +241,7 @@ def test_menu():
         if menu() == first: break
         seen.append(menu())
     seen.append(first)
-    hidden = {1, 2, 3, 5, 14, 15, 16, 17, 18, 19, 28, 29, 30, 36, 37, 38, 44}   # main.c hidden_items, by the enum
+    hidden = {1, 2, 3, 5, 12, 14, 15, 16, 17, 18, 19, 28, 29, 30, 36, 37, 38, 44}   # main.c hidden_items, by the enum
     assert set(seen) == set(range(54)) - hidden, sorted(set(range(54)) - hidden ^ set(seen))
     shot(c, 'menu_end')
     press(c, '2'); press(c, '9')            # FREQ FIND's number: refused
@@ -361,6 +390,128 @@ def test_pc_link():
     c.uart_in += b'R\x0d\x40\x20'; c.run(4_000_000)
     r = bytes(c.uart_out)
     assert r[:4] == b'W\x0d\x40\x20' and r[4:36] == bytes(ee[0x0D40:0x0D60]) and r[36] == sum(r[4:36]) & 255, r.hex()
+
+
+CAL = bytes(range(20, 68))                  # each byte of the power table its own number
+
+
+def tx_boot(chan=None, cal=CAL, **k):       # chan: (RX, TX, RX tone, TX tone, byte 14), slot A on it
+    ee = eeprom()
+    ee[0x1F50:0x1F80] = cal
+    if chan:
+        rx, tx, rt, tt, fl = chan
+        ee[0x10:0x20] = bcd(rx, 4) + bcd(tx, 4) + rt + tt + bytes([0, 0, fl, 0])
+        ee[0x1FC0 + 33:0x1FC0 + 35] = bytes([1, 1])      # memory channel 1
+    return boot(ee, fw=FW_TX, **k)
+
+
+def key_up(c, n=2_500_000):
+    c.rf.writes.clear()
+    c.key = 'PTT'
+    c.run(n)
+    on = list(c.rf.writes)
+    return on
+
+
+def regs(s): return [(int(x[:2], 16), int(x[3:], 16)) for x in s.split()]
+
+
+NONE = b'\xff\xff'
+# What stock H8 writes from the 05=8763 on, logged in the emulator: 145.500 or 433.500, width, TX tone
+STOCK = {
+    (14550000, 0x00, NONE): '29=0023 2A=85C0 4E=2102 4D=157C 41=470F 44=0EDD 58=840D 30=7046 59=074E 54=2A18 63=3FFF 40=0031 59=0B4D',
+    (43350000, 0x00, NONE): '29=0069 2A=D5C0 4E=2102 4D=157C 41=470F 44=0EDD 58=840D 30=7046 59=074E 54=2A18 63=3FFF 40=0031 59=0B4D',
+    (14550000, 0x08, NONE): '29=0023 2A=85C0 4E=2102 4D=157C 41=470F 44=0EDD 58=840D 30=4046 59=074E 54=2A18 63=3FFF 40=0031 59=0A8E',
+    (14550000, 0x00, b'\x85\x08'): '29=0023 2A=85C0 4E=2702 4D=157C 4A=2292 41=470F 44=0EDD 58=840D 30=7046 59=074E 54=2A18 63=3FFF 40=0031 59=0B4D',
+    (14550000, 0x00, b'\x23\x80'): '29=0023 2A=85C0 4E=2402 4D=157C 4A=3480 4B=0076 4C=3813 4D=3480 41=470F 44=0EDD 58=840D 30=7046 59=074E 54=2A18 63=3FFF 40=0031 59=0BC8',
+    (14550000, 0x00, b'\x23\xc0'): '29=0023 2A=85C0 4E=2402 4D=157C 4A=3480 4B=0089 4C=C7EC 4D=3480 41=470F 44=0EDD 58=840D 30=7046 59=074E 54=2A18 63=3FFF 40=0031 59=0BC8',
+    (43350000, 0x08, b'\x23\x80'): '29=0069 2A=D5C0 4E=2402 4D=157C 4A=3480 4B=0076 4C=3813 4D=3480 41=470F 44=0EDD 58=840D 30=4046 59=074E 54=2A18 63=3FFF 40=0031 59=0A89',
+}
+
+
+def check_stock(items):
+    for (f, fl, tone), want in items:
+        c = tx_boot((f, f, NONE, tone, fl))
+        on = key_up(c)
+        p = c.levels()
+        assert c.rf.tx_on and p['TXLED'] and p['VTX_P'] == (f > 30000000) and p['UTX_P'] == (f < 30000000), (f, p)
+        on = on[max(i for i, x in enumerate(on) if x[0] == 0x29):]
+        want = regs(want)
+        assert on[-1] == want[-1], ('the voice deviation last', on)
+        i = [x[0] for x in on].index(0x30)
+        # Before the transmitter goes on the order doesn't matter, only what each register ends as
+        assert dict(on[:i]) == dict(want[:[x[0] for x in want].index(0x30)]), (f, fl, tone.hex(), ['%02X=%04X' % x for x in on])
+        assert on[i:] == want[[x[0] for x in want].index(0x30):], ['%02X=%04X' % x for x in on]
+        assert c.duty() == CAL[1 if f < 30000000 else 8], c.duty()       # LOW, this frequency's byte
+        c.rf.writes.clear(); c.key = None; c.run(4_000_000)
+        off = list(c.rf.writes)
+        assert off[:4] == regs('3A=00C1 4E=2602 30=7846 0A=7A00'), ['%02X=%04X' % x for x in off[:6]]
+        p = c.levels()
+        assert not c.rf.tx_on and awake(c) and not p['TXLED'] and p['UTX_P'] and p['VTX_P'] and not c.duty(), p
+        assert c.rf.regs[0x3A] in (0x40C3, 0x44CA, 0x40CA) and c.rf.regs[0x0A] == 0x7BA0 and c.rf.regs[0x58] == 0x8405, 'not back to receive'
+
+
+def test_tx_as_stock_1(): check_stock(list(STOCK.items())[:3])
+def test_tx_as_stock_2(): check_stock(list(STOCK.items())[3:5])
+def test_tx_as_stock_3(): check_stock(list(STOCK.items())[5:])
+
+
+def test_tx_power():                        # LOW and HIGH are the factory bytes, MID between, never the third row
+    for fl, want in ((0x00, 21), (0x10, 37), (0x20, 27), (0x30, 0)):
+        c = tx_boot((14550000, 14550000, NONE, NONE, fl))
+        key_up(c)
+        assert c.rf.tx_on and c.duty() == want, (hex(fl), c.duty())
+
+
+def test_tx_refused():                      # outside 144-146 and 430-440, no calibration, a flat battery: never keys
+    for f in (14399000, 14600500, 14652000, 15550000, 42999000, 44000500, 44600000, 46256250):
+        c = tx_boot((14550000, f, NONE, NONE, 0))
+        key_up(c)
+        assert not c.rf.tx_on and not c.peak, f
+    c = tx_boot((14400000, 14400000, NONE, NONE, 0)); key_up(c); assert c.rf.tx_on     # the edges are in
+
+
+def test_tx_refused_radio():
+    for cal in (b'\xff' * 48, b'\0' * 48):
+        c = tx_boot(cal=cal); key_up(c); assert not c.rf.tx_on and not c.peak
+    ee = eeprom(); ee[0x1FF0] = 0xFF
+    c = boot(ee, fw=FW_TX); key_up(c); assert not c.rf.tx_on
+    c = tx_boot(); c.adc = 1900; c.run(12_000_000); key_up(c); assert not c.rf.tx_on, 'keyed on a flat battery'
+    shot(c, 'tx_batt')
+    ee = eeprom(); ee[0x1F50:0x1F80] = CAL
+    c = boot(ee, key='PTT', fw=FW_TX); c.run(6_000_000)          # held from power-on
+    assert not c.rf.tx_on
+    c.key = None; c.run(1_500_000)
+    c.uart_in += bytes(400); c.run(3_000_000)                    # the computer's bytes on the same pin
+    assert not c.rf.tx_on
+    key_up(c); assert c.rf.tx_on
+
+
+def test_tx_shift():                        # AUTO: 0.6 MHz down on a 2 m repeater, 7.6 on 70 cm, simplex elsewhere
+    ee = eeprom(); ee[0x1F50:0x1F80] = CAL
+    ee[0x1FC3] |= 0x0C                      # SHIFT AUTO, the default
+    c = boot(ee, fw=FW_TX)
+    for typed, want in (('145700', 14510000), ('145500', 14550000), ('438800', 43120000), ('433500', 43350000)):
+        for k in typed: press(c, k)
+        c.run(1_500_000)
+        key_up(c)
+        assert c.rf.tx_on and c.rf.freq() == want, (typed, c.rf.freq())
+        if typed == '145700': shot(c, 'tx')
+        c.key = None; c.run(4_000_000)
+        assert not c.rf.tx_on and c.run(10_000_000, until=lambda: c.rf.freq() == int(typed) * 100), c.rf.freq()   # dual watch looks at B too
+
+
+def test_tx_side_and_timeout():             # side key 1 answers on B; TX TIMEOUT unkeys it with the key still down
+    ee = eeprom(); ee[0x1F50:0x1F80] = CAL
+    ee[0x1FC0 + 7] = 1                      # 30 s
+    ee[0x1FC0 + 35:0x1FC0 + 39] = struct.pack('<I', 43350000)
+    c = boot(ee, fw=FW_TX)
+    c.key = 'SIDE1'; c.run(3_000_000)
+    assert c.rf.tx_on and c.rf.freq() == 43350000, c.rf.freq()
+    c.run(20_000_000); assert c.rf.tx_on
+    c.run(10_000_000); assert not c.rf.tx_on and not c.duty(), 'the timeout did not unkey it'
+    c.run(6_000_000); assert not c.rf.tx_on, 'keyed again with PTT still down'
+    assert c.sp_max < 0xE0, 'stack to %02X' % c.sp_max
 
 
 def one(name):

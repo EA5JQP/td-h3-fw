@@ -19,6 +19,11 @@ void rf_wake(void);
 uint8_t rf_sql_open(void);                  // a signal over the squelch, whatever its tone
 uint8_t rf_sql_near(void);                  // the level alone is at the squelch's opening point
 uint8_t rf_tone_heard(void);                // the tuned tone is there (no tone tuned: no meaning)
+// Transmit on f with tone (as rf_tune's), the width rf_tune last set. Returns once the carrier is steady and the
+// voice let through; the board's TX path and PA bias come after it. rf_tx_end: the tail that closes other radios'
+// squelch (0.25 s, still transmitting); rf_tune then ends it. Neither exists in a NO_TX build.
+void rf_tx(uint32_t f, uint16_t tone) __reentrant;
+void rf_tx_end(void);
 uint32_t bk_golay(uint16_t code) __reentrant;
 int16_t rf_dbm(void);
 uint8_t rf_noise(void);                     // 0-255, lower is cleaner

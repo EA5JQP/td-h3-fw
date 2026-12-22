@@ -1,4 +1,4 @@
-// AT1846S transceiver on a bit-banged 3-wire bus (LE P2.4, SDA P2.5, SCK P2.6): receive only so far.
+// AT1846S transceiver on a bit-banged 3-wire bus (LE P2.4, SDA P2.5, SCK P2.6).
 // Register values and their order: stock firmware NICMODH8 V3.2 (230923), logged as it ran in
 // tools/emu_h8.py for each band and bandwidth. Register meanings: the AT1846S programming guide.
 #include "hw.h"
@@ -84,7 +84,7 @@ static void table(const __code uint8_t *t, uint8_t n) __reentrant   // n: bytes
 }
 
 // REG_30: bits 13:12 the channel width (11 = 25 kHz, 00 = 12.5), 7 mute, 6 TX, 5 RX, 3 squelch, 2 chip on,
-// 1 calibrate. Every write goes through here with one of these, so nothing in this file can set TX.
+// 1 calibrate. Every write but rf_tx's and rf_tx_end's goes through here with one of these, so nothing else can set TX.
 enum { ON = 0x06, IDLE = 0x0E, RX = 0x2E, SQ = 0x08, MUTE = 0x80 };
 static uint8_t width;                       // REG_30's high byte: 0x70 wide, 0x40 narrow
 static uint8_t sq;                          // SQ, or 0 at level 0: the squelch stays open
@@ -179,6 +179,41 @@ void rf_tune(uint32_t f, uint8_t narrow, uint8_t level, uint16_t tone) __reentra
     table(rx_tab, sizeof rx_tab);
     power(ON); rx_on();
 }
+
+#ifndef NO_TX
+// Stock's order and values. REG_4E: which tone goes out; REG_59: the voice's deviation (bits 15:6) and the tone's.
+static const __code uint8_t tx_tab[] = {0x41,0x47,0x0F, 0x44,0x0E,0xDD, 0x58,0x84,0x0D};
+static const __code uint8_t tx_tab2[] = {0x59,0x07,0x4E, 0x54,0x2A,0x18, 0x63,0x3F,0xFF, 0x40,0x00,0x31};
+void rf_tx(uint32_t f, uint16_t tone) __reentrant
+{
+    uint8_t d = tone >> 15, wide = width == 0x70;
+    power(IDLE);
+    rf_write(0x05, 0x8763);
+    rf_freq(f);
+    rf_write(0x4E, d ? 0x2402 : tone ? 0x2702 : 0x2102);
+    rf_write(0x4D, d ? 0x3480 : 0x157C);
+    if (d) {
+        uint32_t w = bk_golay(tone & 0x1FF);
+        if (tone & 0x4000) w ^= 0xFFFFFF;
+        rf_write(0x4A, 0x3480);
+        rf_write(0x4B, w >> 16); rf_write(0x4C, w);
+    } else if (tone) rf_write(0x4A, tone * 10);
+    table(tx_tab, sizeof tx_tab);
+    power(0x46);                            // TX on
+    table(tx_tab2, sizeof tx_tab2);
+    delay_ms(100);
+    rf_write(0x59, wide ? d ? 0x0BC8 : 0x0B4D : d ? 0x0A89 : 0x0A8E);
+}
+
+void rf_tx_end(void)
+{
+    rf_write(0x3A, 0x00C1);                 // the microphone off
+    rf_write(0x4E, 0x2602); dcs = 0;
+    rf_write(0x30, 0x7846);
+    delay_ms(250);
+    rf_write(0x0A, 0x7A00);
+}
+#endif
 
 void rf_hop(uint32_t f) __reentrant
 {

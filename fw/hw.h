@@ -139,6 +139,8 @@ __sbit __at(0xDD) URX_N;     // P5.5  UHF RX path, 0 = on
 #define BATT_AIN 8                          // P3.4
 #define BOARD_NAME "TD-H3"
 #define VFO_A 14652000UL                    // the 2 m calling frequency, slot A's when reset
+#define VFO_B 44600000UL                    // 70 cm's, slot B's
+#define OFF_UHF 100                         // OFFSET's standard from 300 MHz up, 50 kHz steps: 5 MHz
 #define HIDDEN(i) 0                         // menu items the board hasn't got: none
 #define HID_UNDER(i) 0                      // how many of them come before item i
 #define NHIDDEN 0

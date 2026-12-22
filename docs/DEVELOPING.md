@@ -350,13 +350,21 @@ init values. Crop the rendered page to read a region by eye.
 
 ## TD-H8
 
-The same MCU with other pins, an AT1846S for the BK4819 and a 160 x 128 screen. Receive only so far: the
-build refuses to compile without `-DNO_TX`. It receives on a real TD-H8, on both slots (2026-12-22); the rest of
-its checks are `tools/emu_h8.py`'s.
+The same MCU with other pins, an AT1846S for the BK4819 and a 160 x 128 screen. It receives on a real TD-H8, on both
+slots (2026-12-22). It transmits too, on slot A (2026-12-22; power and audio not measured).
+`tools/emu_h8.py` checks its key-up against what stock writes there.
 
 - `make -C fw h8`: `build/td-h8-rxtest.bin`, a small receive test over USB-C (keys at the top of
   `fw/h8_rxtest.c`), which also reads the EEPROM out for `tools/h8backup.py`. `make -C fw test-h8rx` tests it.
-- `make -C fw h8fw`: `build/td-h8-rx.bin`, the whole firmware. `make -C fw test-h8fw` tests it.
+- `make -C fw h8fw`: the whole firmware, `build/td-h8.bin`, and `build/td-h8-rx.bin`, which has no transmit code.
+  `make -C fw test-h8fw` tests both.
+
+Transmit works on 144-146 and 430-440 MHz only, IARU Region 1's ham bands (`txr`, radio.c); TX BANDS is hidden.
+SHIFT AUTO is Region 1's too: -0.6 MHz on 145.6-145.7875, -7.6 on 438.65-439.425. The key-up writes stock's registers in
+stock's order, waits its 100 ms, then puts the TX path on and last the PA's bias (stock has the bias on before the path).
+Letting go sends stock's 250 ms tail. LOW and HIGH are the factory table's first two rows, as on the TD-H3. Stock H8 has
+a third at 0x1F70, which was blank (FF) on the one radio seen: stock then drives the bias flat out, this firmware
+never reads it.
 
 `hw.h` and `boards/td-h8.h` say what differs. `boards/td-h8-io.c` has the pins' work, `rf_at1846s.c` the RF chip,
 and `bk_at1846s.c` gives it the `bk_*` calls the shared code makes. The TD-H3 images must stay byte-identical when
@@ -364,7 +372,8 @@ only the TD-H8 changes: compare them with `VER` fixed.
 
 Menu items left out (`hidden_items`, main.c; the others keep their numbers): AM and SSB, attenuator, compander,
 6.25 kHz, tail tone, FREQ FIND and the weather alert, which the AT1846S can't do or isn't known to; BRIGHTNESS, DIM
-and KEY LIGHT, as the backlight only goes on and off; FM radio, VOX, DTMF, CALL ID and mic gain, to come.
+and KEY LIGHT, as the backlight only goes on and off; FM radio, VOX, DTMF, CALL ID and mic gain, to come; TX BANDS, as
+it has only the ham ones.
 
 Nothing under 137 MHz (`RX_MIN`) is tuned: the AT1846S has no AM, so the air band is no use. Channels stored there
 are stepped over. The upper end is still the TD-H3's, wider than the chip's bands.
