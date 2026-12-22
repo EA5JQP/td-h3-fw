@@ -16,6 +16,7 @@ void rf_freq(uint32_t f) __reentrant;       // the frequency registers alone
 void rf_mute(uint8_t on) __reentrant;       // kept through a tune or a hop
 void rf_sleep(void);                        // the receiver off; the channel is kept
 void rf_wake(void);
+void rf_tone(uint16_t t) __reentrant;       // the tone to match alone, as rf_tune sets it
 uint8_t rf_sql_open(void);                  // a signal over the squelch, whatever its tone
 uint8_t rf_sql_near(void);                  // the level alone is at the squelch's opening point
 uint8_t rf_tone_heard(void);                // the tuned tone is there (no tone tuned: no meaning)

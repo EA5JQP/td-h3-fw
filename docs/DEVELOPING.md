@@ -384,6 +384,10 @@ What stock H8 does, and this firmware with it (found in the emulator, then heard
   Afterwards the voice registers go back to what the key-up wrote; stock leaves other gains behind. In: REG_7E, bit 4 a
   digit, 3:0 which. PTT with **side key 2** sends 1750 Hz. With side key 1 (slot B) no digits go out: it hides
   the keypad's rows.
+- **The tone a station sends** (`HEARD`) can't be measured: the AT1846S only matches the one it is set to. `tone_seek`
+  tries 50 CTCSS tones (0.3 s each) and then 104 DCS codes (0.45 s) while the station talks, and goes on at its next
+  transmission. Every inverted code is some normal code's word too, so it is shown as that one. Stock's Seek takes
+  0.57 and 0.51 s for each. Ours found every tone tried on a radio; shorter times (`TRY_CTC`, `TRY_DCS`) are untried.
 - **FM radio** is a BK1080 on P2.2/P2.3, its supply switched by the AT1846S (REG_1F, 5EAA on, 5AA9 off). It is tuned by
   REG_02 and 03. The MCU can read it, so seek uses its own RSSI, with the speaker off, on every 0.1 MHz from 87.5 to 108.
 

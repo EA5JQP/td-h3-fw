@@ -137,7 +137,7 @@ static const __code uint16_t tone_steps[] = {719, 797, 885, 948, 1035, 1109, 123
 
 // REG_4A, 4D: CTCSS 1 and 2 in Hz x 100, 55.0 when not wanted; for DCS its bit rate, 134.4. REG_3A's low
 // bits turn the detectors on.
-static void rx_tone(uint16_t t) __reentrant
+void rf_tone(uint16_t t) __reentrant
 {
     if (t & 0x8000) {
         uint32_t w = bk_golay(t & 0x1FF);
@@ -180,7 +180,7 @@ void rf_tune(uint32_t f, uint8_t narrow, uint8_t level, uint16_t tone) __reentra
     rf_write(0x63, 0x16AD);
     rf_write(0x60, 0x1EBD);
     if (rf_vox) { rf_write(0x64, rf_vox); rf_write(0x03, 0x2B51); rf_write(0x24, 0x0001); }
-    rx_tone(tone);
+    rf_tone(tone);
     table(rx_tab, sizeof rx_tab);
     power(ON); rx_on();
 }

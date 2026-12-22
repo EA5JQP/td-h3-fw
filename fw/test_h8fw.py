@@ -599,6 +599,40 @@ def test_fm_auto_presets():                 # hold 0, 0: each station once, in o
     assert c.sp_max < 0xE0, 'stack to %02X' % c.sp_max
 
 
+def hear(c, tone, limit):                   # a station with this tone from now on: main.c's heard, and how long it took
+    at = symbol(FW, '_heard')
+    c.rf.dbm, c.rf.tone, t = lambda f: -70 if f == 14550000 else -128, lambda f: tone, c.icount
+    got = lambda: c.xram[at] | c.xram[at + 1] << 8
+    c.run(limit, until=lambda: got())
+    c.run(1000)                             # both bytes
+    return got(), (c.icount - t) / 800_000
+
+
+def test_tone_seek_ctcss():                 # the tone a station sends is found; 6 copies it to RX and TX
+    c = boot()
+    got, s = hear(c, 1000, 20_000_000)
+    c.run(2_000_000); shot(c, 'heard')
+    assert got == 1000 and s < 8, (got, s)
+    press(c, '6'); c.run(2_000_000)
+    assert tuned(c) == 14550000 and c.rf.regs[0x4A] == 10000 and c.levels()['AMP'], 'not copied'
+
+
+def test_tone_seek_overs():                 # the first tone, the last, and one found over two transmissions; none on a closed squelch
+    assert hear(boot(), 670, 4_000_000)[0] == 670
+    c = boot()
+    assert hear(c, 2541, 4_000_000)[0] == 0
+    c.rf.dbm = lambda f: -128
+    c.run(4_000_000); w = len(c.rf.writes); c.run(4_000_000)
+    assert not [r for r, v in c.rf.writes[w:] if r == 0x4A and v not in (0x157C,)], 'it seeks with the squelch closed'
+    got, s = hear(c, 2541, 14_000_000)
+    assert got == 2541, (got, s)            # too short a time for all 50 from the start
+
+
+def test_tone_seek_dcs():                   # after the CTCSS tones; inverted, by the normal code with the same word
+    got, s = hear(boot(), 0x8000 | 0o25, 30_000_000)
+    assert got == 0x8000 | 0o25 and s < 25, (got, s)
+
+
 def test_dtmf_heard():                      # each digit once, only while a station is heard
     c = boot()
     at = symbol(FW, '_dtmf')
@@ -609,6 +643,21 @@ def test_dtmf_heard():                      # each digit once, only while a stat
         c.rf.dtmf = d; c.run(700_000); c.rf.dtmf = None; c.run(500_000)
     assert text() == b'122*0#', text()
     c.run(1_000_000); shot(c, 'dtmf')
+
+
+def test_tx_after_seek():                   # TX in the middle of a seek sends what the channel says, not the guess
+    want = None
+    for seek in (0, 1):
+        c = boot(fw=FW_TX)
+        if seek:
+            hear(c, 0x8000 | 0o754, 16_000_000)     # into the DCS codes
+            assert c.rf.regs[0x4E] == 0x2402, 'not at the DCS codes yet: %04X' % c.rf.regs[0x4E]
+            c.rf.dbm = lambda f: -128; c.run(300_000)
+        c.key = 'PTT'; c.run(3_000_000)
+        assert c.rf.tx_on
+        r = {k: c.rf.regs.get(k) for k in (0x3A, 0x41, 0x44, 0x4A, 0x4B, 0x4D, 0x4E, 0x58, 0x59)}
+        if want: assert {k: v for k, v in r.items() if k != 0x4B} == {k: v for k, v in want.items() if k != 0x4B}, (r, want)
+        want = r
 
 
 def test_tx_mic():                          # MIC GAIN 0, 5 (stock's 15) and 9; the level bar

@@ -139,6 +139,8 @@ void bk_tone(uint16_t t) __reentrant;
 uint32_t bk_golay(uint16_t code) __reentrant;
 uint16_t bk_ctcss_measured(void);          // 0.1 Hz, 0 if none
 uint32_t bk_dcs_measured(void);            // 23-bit word, 0 if none
+void bk_tone_try(uint16_t t) __reentrant;  // the AT1846S measures none: a guess to match, until the next tune or TX
+uint8_t bk_tone_match(void);               // and whether the station sends it
 void bk_fscan(uint8_t on) __reentrant;
 uint32_t bk_fscan_result(void);
 // A sound for bk_chime: wait 5 ms ticks after the previous step, then move voice 1 (or 2 with
