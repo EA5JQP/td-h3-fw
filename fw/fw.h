@@ -36,9 +36,22 @@ void uart_usb_fast(uint8_t speed) __reentrant;  // USB-C: USB_CLONE 38400, USB_R
 #define USB_REMOTE 1
 #define USB_LOADER 2                        // REMOTE armed to restart into the loader: the loader's speed
 
-// lcd.c (128x128, RGB565)
+// lcd.c (128x128, RGB565; the TD-H8's is wider: W)
+#ifndef W                                   // a board's own is in its header
 #define W 128
+#endif
 #define H 128
+// x on a 128 wide screen, for what sits in the middle (MIDX) or at the right edge (ENDX) of a wider one.
+// Cast there: SDCC takes a constant over 127 for an overflow. At 128 it is x itself, the same code.
+#if W == 128
+#define COLS 21                             // characters across
+#define MIDX(x) (x)
+#define ENDX(x) (x)
+#else
+#define COLS (W / 6)
+#define MIDX(x) ((uint8_t)((x) + (W - 128) / 2))
+#define ENDX(x) ((uint8_t)((x) + (W - 128)))
+#endif
 // Screens are laid out for exactly 128 x 128: the bottom line's 7 glyph rows and blank row end on
 // the panel's last row, and the lines above it step up from there (BOT_Y - 12, - 24).
 #define BOT_Y (H - 8)
@@ -165,7 +178,18 @@ void bk_sleep(void);
 
 // keys.c
 enum { K_NONE, K_0, K_1, K_2, K_3, K_4, K_5, K_6, K_7, K_8, K_9,
-       K_MENU, K_UP, K_DOWN, K_EXIT, K_STAR, K_HASH, K_PTT, K_SIDE1, K_SIDE2 };
+       K_MENU, K_UP, K_DOWN, K_EXIT, K_STAR, K_HASH,
+#ifdef BOARD_TD_H8
+       K_AB, K_BL,                          // keys of their own: A/B (on the TD-H3 it is #) and BL, Bluetooth
+#endif
+       K_PTT, K_SIDE1, K_SIDE2 };
+#ifdef BOARD_TD_H8
+#define K_SLOT K_AB                         // the other slot
+#define K_LOCK K_HASH                       // held: KEY LOCK on or off, as printed on the keypad
+#else
+#define K_SLOT K_HASH
+#define K_LOCK K_STAR
+#endif
 uint8_t key_scan(void);                    // key held right now
 #define K_LONG 0x80
 uint8_t key_event(void) __reentrant;                   // short press (on release), k|K_LONG at 0.8 s, or K_NONE
@@ -175,6 +199,13 @@ extern uint8_t ptt_key;                    // the keypad key held with PTT or PT
 extern uint8_t ptt_ok;                     // keys.c: PTT seen up since power-on
 
 // radio.c
+#ifndef RX_MIN                              // the lowest frequency tuned, 10 Hz units; a board's own is in its header
+#define RX_MIN 1800000UL
+#define RX_MIN_S "18"
+#define RX_OK(f) 1
+#else
+#define RX_OK(f) ((f) >= RX_MIN)
+#endif
 typedef struct {
     uint32_t rx, tx;      // 10 Hz units
     uint16_t rx_tone, tx_tone;  // see TONE_DCS
@@ -222,7 +253,7 @@ void bcd_put(__xdata uint8_t *b, uint32_t v, uint8_t n) __reentrant;
 // One buffer for the full-screen modes, which never run together: the scope's bars, PC LINK's
 // block, the FM screen's presets, text and auto-preset scores (fm.c, the largest). Outside them radio.c keeps its channel bitmaps (0-49) and record
 // (50-73) here, so each mode clears maps_ok as it starts. None of them loads or saves a channel.
-#define SCR_BUF 180
+#define SCR_BUF (W + 52)                    // the scope's: 180
 extern __xdata uint8_t scr_buf[SCR_BUF];
 uint32_t scope(uint32_t center, uint16_t step) __reentrant;   // spectrum scope, returns the picked frequency or 0
 void heard_put(uint32_t f, uint8_t c) __reentrant;   // main.c: f (memory channel c, 0: none) to LAST HEARD's top

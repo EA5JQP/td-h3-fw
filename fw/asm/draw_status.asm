@@ -1,5 +1,5 @@
 ; asm-for: main.c draw_status
-; c-sha256: bed0db8d8ab56b8f
+; c-sha256: 99f0b308281f9379
 ; draw_status: the status bar (squelch, scan, flags, flashlight, icons, battery) and the bottom line
 ; (a message, or what's being typed). main.c has the C original.
 ; void draw_status(void) __reentrant

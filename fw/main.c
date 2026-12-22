@@ -93,14 +93,21 @@ static const __code uint8_t save_ms[] = {0, 24, 48, 96};  // battery saver sleep
 // outputs 462.550-462.725, inputs 5 MHz up. Each repeater range lies inside a band, so a search
 // from 0 always stops at the band first.
 static const __code uint32_t bands[][2] = {
-    {10800000, 13700000}, {14400000, 14800000}, {15600000, 16200000}, {16240000, 16255000},
+#ifdef HAS_AM
+    {10800000, 13700000},
+#endif
+    {14400000, 14800000}, {15600000, 16200000}, {16240000, 16255000},
     {42000000, 45000000}, {46255000, 46272500}, {46755000, 46772500},
     {14510000, 14550000}, {14661000, 14697000}, {14700000, 14739000}, {44200000, 44499999},
     {44700000, 45000000}, {46255000, 46272500},
 };
 #define ARS_UP 0x2C                         // which of them shift up: 147.0, 442-445, GMRS
-static const __code char *const __code band_s[] = {"AIR", "2M", "MARINE", "WX", "70CM", "GMRS", "GMRS"};
-#define NBANDS 7
+static const __code char *const __code band_s[] = {
+#ifdef HAS_AM
+    "AIR",
+#endif
+    "2M", "MARINE", "WX", "70CM", "GMRS", "GMRS"};
+#define NBANDS (sizeof band_s / sizeof *band_s)
 static int8_t range_of(uint32_t f, uint8_t i) __reentrant
 {
     for (; i < sizeof bands / sizeof *bands; i++) if (f >= bands[i][0] && f <= bands[i][1]) return i;
@@ -112,7 +119,7 @@ static int8_t range_of(uint32_t f, uint8_t i) __reentrant
 #define UPDOWN(k) ((uint8_t)((k) - K_UP) < 2)   // UP or DOWN
 #define DIR(k) ((int8_t)(2 * K_UP + 1 - 2 * (k)))   // of UP or DOWN: 1 or -1
 #define LIST_D(k) ((int8_t)(2 * (k) - 2 * K_UP - 1))   // a list cursor: UP -1 (a row up), DOWN 1
-__xdata char buf[48];               // lines are built long, then cut at 21 chars: the longest status line is 41
+__xdata char buf[COLS + 27];        // lines are built long, then cut at 21 chars: the longest status line is 41
 __xdata char entry[8];
 // No initializers on RAM variables: SDCC copies initialized XDATA with MOVX @R0 and P2
 // paging, which this MCU may not honor. The Makefile fails the build if any appear.
@@ -148,6 +155,7 @@ __data uint8_t dtmf_n;
 static uint16_t t_dtmf;                     // the last tone found
 static __data char dtmf_p;                         // the tone being heard, not yet a digit; 1: speech
 static __bit dtmf_new;                      // digits not drawn yet
+#define VAL (buf + COLS + 5)                // a menu row's value, behind the row
 __xdata uint8_t dt_on, dt_mem;       // DTMF send: the key held now (its tone on, if it has one); MENU: a code number next
 static uint16_t t_batt;
 static uint16_t t_voice;                    // a voice prompt is playing: speaker on (REMOTE V)
@@ -226,7 +234,7 @@ static void stamp1(__xdata uint16_t *t) __reentrant { *t = now() | 1; }   // nev
 static void save_soon(void) { stamp1(&t_save); }
 static void no_wait(void) { t_open = now() - 1000; }   // past the longest resume wait: a scan moves on now
 
-static uint8_t slot_ok(const __xdata slot_t *x) __reentrant { return x->vfo >= 1800000UL && x->vfo <= 99999999UL && x->chn <= 199 && x->mem < 2; }   // mem 2-255: V/M's ^= 1 never reached 0
+static uint8_t slot_ok(const __xdata slot_t *x) __reentrant { return x->vfo >= RX_MIN && x->vfo <= 99999999UL && x->chn <= 199 && x->mem < 2; }   // mem 2-255: V/M's ^= 1 never reached 0
 
 enum { M_SQL, M_ATT, M_COMP, M_NAR, M_BW, M_MODE, M_STEP, M_RXT, M_POW, M_SHIFT, M_OFFS, M_TXT, M_TXB, M_TOT, M_TAIL, M_MIC, M_VOX, M_VOXD, M_DTMF, M_CALL,   // the menu's order
        M_GROUP, M_PAUSE, M_RESUME, M_DW, M_PRIO, M_GLINK, M_GRP, M_SCOPE, M_FF, M_FM, M_WXM, M_LH, M_NAME, M_TOVFO, M_DEL,
@@ -479,7 +487,7 @@ static void fill_ch(uint8_t i) __reentrant
         ch.groups = ch.bcl = 0;             // no busy lockout on a frequency (a channel loaded before left it set)
         cat(ch.name, b < 0 ? "VFO" : band_s[(uint8_t)b]);
     }
-    if (rev && i == cfg.act && ch.tx && !on_rx(&ch.tx)) {   // reverse: listen on the input
+    if (rev && i == cfg.act && ch.tx && RX_OK(ch.tx) && !on_rx(&ch.tx)) {   // reverse: listen on the input
         __xdata uint8_t *f = (__xdata uint8_t *)&ch.rx;   // rx, then tx: swapped a byte at a time
         for (b = 0; b < 4; b++, f++) { uint8_t c = *f; *f = f[4]; f[4] = c; }
     }
@@ -577,8 +585,8 @@ void right(__xdata char *p, const __code char *a, const __code char *b) __reentr
     while (a[n]) n++;
     while (b[m]) m++;
     n += m;
-    if (p > buf + 20 - n) p = buf + 20 - n;
-    while (p < buf + 21 - n) *p++ = ' ';
+    if (p > buf + COLS - 1 - n) p = buf + COLS - 1 - n;
+    while (p < buf + COLS - n) *p++ = ' ';
     cat(cat(p, a), b);
 }
 
@@ -638,15 +646,15 @@ static void rects(const __code uint8_t *p, uint8_t n) __reentrant   // n rectang
 void freq_text(uint8_t k, uint8_t y, uint8_t fc) __reentrant
 {
     __xdata char *s = buf + k;
-    uint8_t big = k < 7, a = cfg.digits == D_ARC, x = 5, c, o, t, m = mirror;
-    if (cfg.digits == D_CLASSIC) { lcd_text(big ? 32 + 12 * k : 116, y + (big ? 9 : 17), s, big + 1, fc); return; }
-    if (m) remote_text(big ? 32 + 12 * k : 116, y + (big ? 9 : 17), s, big + 1, pal[fc], c_bg);
+    uint8_t big = k < 7, a = cfg.digits == D_ARC, x = MIDX(5), c, o, t, m = mirror;
+    if (cfg.digits == D_CLASSIC) { lcd_text(MIDX(big ? 32 + 12 * k : 116), y + (big ? 9 : 17), s, big + 1, fc); return; }
+    if (m) remote_text(MIDX(big ? 32 + 12 * k : 116), y + (big ? 9 : 17), s, big + 1, pal[fc], c_bg);
     mirror = 0;
     for (o = 0; o < k && o < 7; o++) x += buf[o] == '.' ? 5 : 16;
     t = y + (big ? 8 : 15) + a;             // the top row: ARCADE's a row lower, its shadow ending where LCD does
     // the cells from this one on, in one fill: to x 104 (the last big digit's
     // shadow) or 121 (the small ones'); ARCADE's 2 rows shorter, and its shadow's
-    lcd_fill(x, t, (big ? 105 : 122) - x, (big ? 18 : 11) - a, c_bg);
+    lcd_fill(x, t, (big ? MIDX(105) : MIDX(122)) - x, (big ? 18 : 11) - a, c_bg);
     for (; c = *s; s++) {
         d_units = 0;
         for (o = a; o != 0xFF; o--) {       // ARCADE: o 1 the shadow, 1 right and down; o 0 the character
@@ -704,7 +712,7 @@ void draw_slot(uint8_t i) __reentrant
     buf[0] = 'A' + i; buf[1] = 0;
     text_bg(1, y, sel ? P_BG : P_DIM, sel ? P_ACC : P_BG);
     for (k = 0; dc.name[k]; k++) ;
-    lcd_text(64 - 3 * k, y, dc.name, 1, tc);
+    lcd_text(MIDX(64) - 3 * k, y, dc.name, 1, tc);
 
     p = buf;                                // memory number, 5 characters: "*M20 ", "M199 ", "VFO  "
     if (sel && wxm) p = cat(p, "WX");       // weather mode, lit so it's plain which slot is on it
@@ -754,9 +762,9 @@ void draw_slot(uint8_t i) __reentrant
             if (dc.rx_tone) { *p++ = 'R'; p = tone_s(p, dc.rx_tone); }
         }
         right(p, dc.mode == MOD_USB ? sstep_s[cfg.sstep] : step_s[cfg.step], "K");
-        p = buf + 21;
+        p = buf + COLS;
     }
-    pad_to(p, 21);
+    pad_to(p, COLS);
     text1(0, y + 36, k);
     theme_apply();                          // c_bg and c_dim back
 }
@@ -791,7 +799,11 @@ static void m_text(uint8_t x, __xdata char *p) __reentrant
     if (c) lcd_text_bg(e, METER_Y, q, 1, m_fg, m_trk);
 }
 
+#if W != 128
+static uint8_t bar_x(uint8_t d) __reentrant { return (uint16_t)d * W / 80; }   // 80 dB across
+#else
 static uint8_t bar_x(uint8_t d) __reentrant { return d + (uint8_t)(d * 3) / 5; }   // d * 8 / 5 for d 0-85 (callers: 0-79): the bar's x for dBm + 130
+#endif
 
 static void sql_tick(void) __reentrant
 {
@@ -806,7 +818,7 @@ static void rx_text(void) __reentrant      // a station heard: how long it has t
     buf[14] = rx_min < 10 ? ' ' : '0' + rx_min / 10; buf[15] = '0' + rx_min % 10; buf[16] = ':';
     buf[17] = '0' + rx_sec / 10; buf[18] = '0' + rx_sec % 10; buf[19] = 0;
     m_sec = rx_sec;
-    m_text(43, buf + 14);
+    m_text(MIDX(43), buf + 14);
 }
 
 void draw_meter(void) __reentrant
@@ -855,15 +867,15 @@ void draw_meter(void) __reentrant
     s = tx ? T_TX : open ? T_RX : P_BAR;
     m_trk = theme_c(s);
     m_text(1, buf + 8);
-    m_text(86, buf);
+    m_text(ENDX(86), buf);
     if (!tx && open) {                      // a station heard: its timer between the two
         rx_text();
-        m_fill(a, 43, METER_Y);
-        a = 73;
+        m_fill(a, MIDX(43), METER_Y);
+        a = MIDX(73);
     }
     m_fill(0, W, METER_Y - 1);
     m_fill(0, 1, METER_Y);
-    m_fill(a, 86, METER_Y);
+    m_fill(a, ENDX(86), METER_Y);
     sql_tick();
 }
 #endif
@@ -914,7 +926,7 @@ void draw_status(void) __reentrant
     int16_t mv;
     // the bottom line: a message, or what's being typed, else empty
     if (tx && (dtmf_n || dt_mem)) dt_line();
-    else if (note) { draw_bottom(note, P_RED); lcd_icon(120, BOT_Y, icon_warn, P_RED); }
+    else if (note) { draw_bottom(note, P_RED); lcd_icon(ENDX(120), BOT_Y, icon_warn, P_RED); }
     else if (saving || entry_n) {
         p = cat(buf, overwrite ? "REPLACE " : saving ? "SAVE CH " : sl_mem() ? "CHANNEL " : "FREQ ");
         if (saving && !entry_n) p = u2s(p, saving, 3) + 3;
@@ -946,7 +958,7 @@ void draw_status(void) __reentrant
     p[-1] = 0;                              // every item ends in a space: drop the last
     mv = batt_cal();
     pct = batt_pct(mv);
-    n = 86 - 9 * (locked + cfg.bt + rang);  // the icons sit left of the %; text stops there
+    n = ENDX(86) - 9 * (locked + cfg.bt + rang);  // the icons sit left of the %; text stops there
     buf[n / 6] = 0;
     uint8_t dim = pct <= 20 ? P_RED : P_DIM;   // the bar stays plain: the LEDs and the slot tints show RX and TX
     lcd_fillp(0, 0, W, 9, P_BG);
@@ -956,11 +968,11 @@ void draw_status(void) __reentrant
     if (rang) lcd_icon(n, 0, icon_bell, P_ACC);
     n = num(buf, pct) - buf;                // its digits, then %, right-aligned to the battery
     buf[n] = '%'; buf[n + 1] = 0;
-    text1(104 - 6 * n, 0, dim);
-    lcd_fillp(112, 1, 12, 7, dim);          // battery: a 12x7 case and its tip, filled in 4 steps, red when nearly empty
-    lcd_fillp(113, 2, 10, 5, P_BG);
-    lcd_fillp(124, 3, 2, 3, dim);
-    lcd_fillp(114, 3, (uint8_t)(pct + 12) / 25 * 2, 3, dim);
+    text1(ENDX(104) - 6 * n, 0, dim);
+    lcd_fillp(ENDX(112), 1, 12, 7, dim);          // battery: a 12x7 case and its tip, filled in 4 steps, red when nearly empty
+    lcd_fillp(ENDX(113), 2, 10, 5, P_BG);
+    lcd_fillp(ENDX(124), 3, 2, 3, dim);
+    lcd_fillp(ENDX(114), 3, (uint8_t)(pct + 12) / 25 * 2, 3, dim);
 }
 #endif
 
@@ -970,10 +982,19 @@ static void slot_drawn(uint8_t i);
 // being typed keeps its digits, and MENU ok follows the longest ("FREQ 146.52").
 static void keys_line(void) __reentrant
 {
-    static const __code char *const __code keys_s[] = {"hold * to unlock", "* stop  V/M back  \x7f\x80",
-        "hold # leave \x7f\x80 WX1-7", "hold 1  monitor off", "* scan  # A/B V/M vfo", "* scan  # A/B  V/M ch", "* stay  hold V/M skip"};
+#ifdef BOARD_TD_H8
+#define L_LOCK "hold # to unlock"
+#define L_CH "* scan  # lock  V/M vfo"
+#define L_VFO "* scan  # lock  V/M ch"
+#else
+#define L_LOCK "hold * to unlock"
+#define L_CH "* scan  # A/B V/M vfo"
+#define L_VFO "* scan  # A/B  V/M ch"
+#endif
+    static const __code char *const __code keys_s[] = {L_LOCK, "* stop  V/M back  \x7f\x80",
+        "hold # leave \x7f\x80 WX1-7", "hold 1  monitor off", L_CH, L_VFO, "* stay  hold V/M skip"};
     uint8_t i = locked ? 0 : scanning ? (t_hit ? 6 : 1) : wxm ? 2 : mon ? 3 : sl_mem() ? 4 : 5;
-    if (entry_n && i) lcd_text(86, BOT_Y, "MENU ok", 1, P_KEYS);
+    if (entry_n && i) lcd_text(ENDX(86), BOT_Y, "MENU ok", 1, P_KEYS);
     else lcd_text(0, BOT_Y, keys_s[i], 1, P_KEYS);
 }
 
@@ -982,11 +1003,11 @@ static void draw_main(void)
     uint8_t now_ok = rx_settled();          // before the slots' 40 ms: a retune this pass reads unsettled here
     if (alert) {
         lcd_clear();
-        static const __code label_t l[] = {{1, 20, 3, P_RED, "WEATHER"}, {4, 50, 3, P_RED, "ALERT"}, {0, BOT_Y, 1, P_DIM, "any key to stop"}};
+        static const __code label_t l[] = {{MIDX(1), 20, 3, P_RED, "WEATHER"}, {MIDX(4), 50, 3, P_RED, "ALERT"}, {0, BOT_Y, 1, P_DIM, "any key to stop"}};
         draw_labels(l, 3);
-        lcd_icon(60, 6, icon_bell, P_RED);
+        lcd_icon(MIDX(60), 6, icon_bell, P_RED);
         freq_s(buf, ch.rx);
-        lcd_text(4, 86, buf, 2, P_FG);
+        lcd_text(MIDX(4), 86, buf, 2, P_FG);
         return;
     }
     lcd_fillp(0, 9, W, 1, P_BAR);            // under the status bar
@@ -1016,32 +1037,32 @@ static const __code char *const __code mnames[M_N] = {
 };
 
 
-static void cal_s(uint8_t k)                // buf + 26: FREQ CAL "+0.5 ppm", METER CAL "+5 dB", "-12 dB", BATT CAL "+7.40 V"
+static void cal_s(uint8_t k)                // VAL: FREQ CAL "+0.5 ppm", METER CAL "+5 dB", "-12 dB", BATT CAL "+7.40 V"
 {
     static const __code char *const __code unit[] = {" ppm", " dB", " V"};
     static const __code uint8_t w[] = {2, 1, 3}, frac[] = {1, 0, 2};
     int8_t c = (&cfg.fcal)[k];              // fcal, mcal, bcal: neighbours
     // dB: 1 or 2 digits; ppm: 2, or 3 for +-10.0 (it showed "+0.0")
-    cat(sdec(buf + 26, k == 2 ? 2 * c : c, w[k] + (k == 1 ? (uint8_t)(c + 9) > 18 : !k && (uint8_t)(c + 99) > 198), frac[k]), unit[k]);
+    cat(sdec(VAL, k == 2 ? 2 * c : c, w[k] + (k == 1 ? (uint8_t)(c + 9) > 18 : !k && (uint8_t)(c + 99) > 198), frac[k]), unit[k]);
 }
 
-static void txb_s(void) __reentrant         // buf + 26: TX BANDS, HAM GMRS; with three or four on, H G M F
+static void txb_s(void) __reentrant         // VAL: TX BANDS, HAM GMRS; with three or four on, H G M F
 {
     static const __code char *const __code bn[] = {"HAM", "GMRS", "MURS", "FRS"};
-    __xdata char *p = buf + 26;
+    __xdata char *p = VAL;
     uint8_t b, k = 0xE880u >> cfg.txb & 1;   // three or four bits on: txb 7, 11, 13, 14, 15
     for (b = 0; b < 4; b++) if (cfg.txb >> b & 1) {
-        __xdata char *e = p + (p != buf + 26);
+        __xdata char *e = p + (p != VAL);
         *p = ' ';
         p = cat(e, bn[b]);
         if (k) *(p = e + 1) = 0;            // its initial only
     }
-    if (p == buf + 26) cat(p, "NONE");
+    if (p == VAL) cat(p, "NONE");
 }
 
-static void menu_value(uint8_t i) __reentrant   // into the back half of buf, buf + 26
+static void menu_value(uint8_t i) __reentrant   // into the back half of buf, VAL
 {
-    __xdata char *p = buf + 26;
+    __xdata char *p = VAL;
     if (i >= M_BW && i <= M_TXT && sl_mem()) p = cat(p, "VFO ");   // these set the VFO, not the channel
     if (i == M_TXB) { txb_s(); return; }
     const __code item_t *it = &items[i];
@@ -1050,7 +1071,7 @@ static void menu_value(uint8_t i) __reentrant   // into the back half of buf, bu
         if (it->lab) cat(p, it->lab[v]); else if (i == M_VOX && !v) cat(p, "OFF"); else level_s(p, v);
         return;
     }
-    __xdata char *const v = buf + 26;       // the other items have no VFO in front
+    __xdata char *const v = VAL;       // the other items have no VFO in front
     if (i == M_RXT || i == M_TXT) tone_s(p, tone_of(i == M_RXT ? cfg.rxt : cfg.txt));
     else if (i == M_GROUP || i == M_GLINK) { if (cfg.group) groups_s(v, 1); else cat(v, "SCAN LIST"); }
     else if (i == M_OFFS) dec(p, off_n(ch_uhf()) * 5, 4, 2);   // " 0.60": 10 kHz units
@@ -1092,7 +1113,7 @@ static void list_row(uint8_t y, uint8_t sel, uint8_t k) __reentrant   // k: a P_
     if (!sel) k = P_BG;
     lcd_fillp(0, y - 1, W, 1, k);
     lcd_fillp(0, y, 1, 8, k);
-    lcd_fillp(127, y, 1, 8, k);
+    lcd_fillp(ENDX(127), y, 1, 8, k);
     text_bg(1, y, sel ? P_BG : P_FG, k);
 }
 
@@ -1102,21 +1123,21 @@ static void list_row(uint8_t y, uint8_t sel, uint8_t k) __reentrant   // k: a P_
 static const __code char *const __code sname[NSEC] = {"RECEIVE ", "TRANSMIT ", "SCAN ", "TOOLS ", "DISPLAY & SOUND ", "SETUP "};
 static const uint8_t __code sfirst[NSEC] = {M_SQL, M_POW, M_GROUP, M_SCOPE, M_LIGHT, M_PC};
 
-static uint8_t name_val(const __code char *name) __reentrant   // buf: the name, then the value (in buf + 26) right-aligned to 21; the value's column
+static uint8_t name_val(const __code char *name) __reentrant   // buf: the name, then the value (in VAL) right-aligned to COLS; the value's column
 {                                                         // no value: a dashed rule to the end
     uint8_t n = cat(buf, name) - buf, v = 0;
-    char pad = buf[26] ? ' ' : '-';
-    while (buf[26 + v]) v++;
-    while (n < (uint8_t)(21 - v)) buf[n++] = pad;
-    xcat(buf + n, buf + 26);
-    buf[21] = 0;
+    char pad = VAL[0] ? ' ' : '-';
+    while (buf[COLS + 5 + v]) v++;
+    while (n < (uint8_t)(COLS - v)) buf[n++] = pad;
+    xcat(buf + n, VAL);
+    buf[COLS] = 0;
     return n;
 }
 
 static void menu_row(uint8_t i, uint8_t y) __reentrant   // the name, the value in the accent colour; lit: inverse
 {                                                        // i | 0x80: the heading of section i, a dim rule
     uint8_t n;
-    if (i & 0x80) { buf[26] = 0; name_val(sname[i & 7]); text1(0, y, P_DIM); return; }
+    if (i & 0x80) { VAL[0] = 0; name_val(sname[i & 7]); text1(0, y, P_DIM); return; }
     menu_value(i);                          // the value, in the back half of buf
     n = name_val(mnames[i]);
     if (i == menu) text_bg(0, y, P_BG, medit ? P_FG : P_ACC);   // lit (white: its value is changing)
@@ -1124,7 +1145,7 @@ static void menu_row(uint8_t i, uint8_t y) __reentrant   // the name, the value 
         text1(0, y, P_FG);
         uint8_t m = mirror;                 // as a mirrored draw holds the keys until the serial port has it
         mirror = 0;
-        lcd_text(6 * n, y, buf + 26, 1, P_ACC);
+        lcd_text(6 * n, y, VAL, 1, P_ACC);
         mirror = m;
     }
 }
@@ -1143,7 +1164,7 @@ static void menu_help(uint8_t i) __reentrant   // buf: what item i does, unpacke
         if (!c) { if (!i--) break; }        // a 0 ends each item's text
         else if (!i) buf[n++] = c < 27 ? '`' + c : " /'"[c - 27];   // lower case: a caption
     }
-    pad_to(buf + n, 21);                    // over a longer one
+    pad_to(buf + n, COLS);                   // over a longer one
 }
 
 static void draw_menu(void) __reentrant     // rows paint their own background: no full clear
@@ -1153,8 +1174,8 @@ static void draw_menu(void) __reentrant     // rows paint their own background: 
     p = menu + s + 1 - HID_UNDER(menu);     // the cursor's row in the list, headings included
     p = p < MROWS / 2 ? 0 : p > NROW - NHIDDEN - 1 - MROWS / 2 ? NROW - NHIDDEN - MROWS : p - MROWS / 2;   // the first row shown
     mlast = menu;
-    u2s(buf + 26, menu + 1, 2); buf[28] = '/'; buf[29] = '0' + M_N / 10; buf[30] = '0' + M_N % 10; buf[31] = 0;   // "12/45"
-    if (entry_n) { buf[26] = entry[0]; buf[27] = '-'; }   // the first digit of an item number
+    u2s(VAL, menu + 1, 2); VAL[2] = '/'; VAL[3] = '0' + M_N / 10; VAL[4] = '0' + M_N % 10; VAL[5] = 0;   // "12/45"
+    if (entry_n) { VAL[0] = entry[0]; VAL[1] = '-'; }   // the first digit of an item number
     name_val(sname[s]);
     text1(0, 0, P_ACC);
     text_pad = 2;                           // the rows' bands 12 px tall, 15 px apart
@@ -1173,8 +1194,8 @@ static void draw_menu(void) __reentrant     // rows paint their own background: 
     text_pad = 0;
     p = mirror;                             // the scroll bar: where the cursor is in the list. Not sent to REMOTE,
     mirror = 0;                             // whose every record holds the keys
-    lcd_fillp(126, 13, 2, 15 * MROWS, P_BAR);
-    lcd_fillp(126, 13 + 2 * menu, 2, 6, P_ACC);
+    lcd_fillp(ENDX(126), 13, 2, 15 * MROWS, P_BAR);
+    lcd_fillp(ENDX(126), 13 + 2 * menu, 2, 6, P_ACC);
     mirror = p;
     menu_help(menu);                        // what the lit item does: a caption
     text1(0, BOT_Y - 12, P_HI);
@@ -1194,9 +1215,9 @@ static void pc_link(void)
     remote = mirror = 0;                    // the clone protocol owns the port
     radio_off();
     lcd_clear();
-    static const __code label_t l[] = {{16, 40, 2, P_HI, "PC LINK"}, {4, 70, 1, P_DIM, "waiting for computer"}, {4, BOT_Y, 1, P_KEYS, "V/M to leave"}};
+    static const __code label_t l[] = {{MIDX(16), 40, 2, P_HI, "PC LINK"}, {MIDX(4), 70, 1, P_DIM, "waiting for computer"}, {MIDX(4), BOT_Y, 1, P_KEYS, "V/M to leave"}};
     draw_labels(l, 3);
-    lcd_icon(4, 44, icon_link, P_HI);
+    lcd_icon(MIDX(4), 44, icon_link, P_HI);
     clone_session(cfg.bt);
     rkey = K_NONE;                          // its release byte went to the clone protocol: don't leave it held
     remote = cfg.remote;
@@ -1325,11 +1346,11 @@ static void heard_row(uint8_t i) __reentrant   // "M12  146.520     3m"
 {
     const __xdata heard_t *h = lh + i;
     uint8_t c = h->chn;
-    pad_to(buf, 21);
+    pad_to(buf, COLS);
     if (c) { buf[0] = 'M'; *num(buf + 1, c) = ' '; }   // num ends in a NUL
     freq_s(buf + 5, h->f);
-    pad_to(buf + 12, 21);                   // over freq_s's NUL and dec's 10 Hz digit and NUL: the age shows
-    ago(buf + 18, h->at);
+    pad_to(buf + 12, COLS);                  // over freq_s's NUL and dec's 10 Hz digit and NUL: the age shows
+    ago(buf + COLS - 3, h->at);
     list_row(14 + 12 * i, i == lsel, P_ACC);
 }
 
@@ -1390,6 +1411,12 @@ __xdata char *groups_s(__xdata char *p, uint8_t word) __reentrant
 
 // Eight groups with a mark on each one in g: MENU puts the lit one on or off, V/M returns the
 // result (kept: like a setting, it counts as soon as it is changed). CH GROUPS (link 0): a channel's groups; GROUP LINK (1): the groups a scan covers.
+#if W != 128
+#define GROUP_ROW "GROUP 1             [ ]"
+_Static_assert(sizeof GROUP_ROW == COLS + 1, "GROUP_ROW is one full line");
+#else
+#define GROUP_ROW "GROUP 1           [ ]"
+#endif
 static uint8_t group_pick(uint8_t g, uint8_t link) __reentrant
 {
     static const __code label_t l[] = {{0, 0, 1, P_ACC, "CH GROUPS"}, {0, BOT_Y - 12, 1, P_KEYS, "MENU on/off  \x7f\x80 move"}, {0, 0, 1, P_ACC, "GROUP LINK"}};
@@ -1403,9 +1430,9 @@ static uint8_t group_pick(uint8_t g, uint8_t link) __reentrant
         }
         if (lrows) {
             for (i = 0; i < 8; i++) {
-                cat(buf, "GROUP 1           [ ]");
+                cat(buf, GROUP_ROW);
                 buf[6] = '1' + i;
-                if (g >> i & 1) buf[19] = '*';
+                if (g >> i & 1) buf[COLS - 2] = '*';
                 list_row(14 + 12 * i, i == lsel, P_ACC);
             }
             lrows = 0;
@@ -1434,10 +1461,10 @@ static __xdata char *ch_row(uint8_t n) __reentrant   // "012 GMRS1    462.562" i
 {
     __xdata char *p;
     chan_load(n);
-    pad_to(buf, 21);
+    pad_to(buf, COLS);
     u2s(buf, n, 3); buf[3] = ' ';
     *(p = xcat(buf + 4, ch.name)) = ' ';
-    freq_s(buf + 13, ch.rx);
+    freq_s(buf + COLS - 8, ch.rx);
     return p;
 }
 
@@ -1497,9 +1524,9 @@ static void name_screen(uint16_t at) __reentrant   // ch.name, saved to EEPROM a
     for (;;) {
         if (list_redraw()) { draw_labels(l, 3); lcd_text(0, 0, mnames[menu], 1, P_ACC); }
         if (lrows) {
-            lcd_text(16, 50, ch.name, 2, P_FG);
-            lcd_fillp(16, 68, 96, 2, P_BG);
-            lcd_fillp(16 + 12 * lsel, 68, 10, 2, P_ACC);   // the cursor
+            lcd_text(MIDX(16), 50, ch.name, 2, P_FG);
+            lcd_fillp(MIDX(16), 68, 96, 2, P_BG);
+            lcd_fillp(MIDX(16) + 12 * lsel, 68, 10, 2, P_ACC);   // the cursor
             lrows = 0;
         }
         k = list_key(0);
@@ -1648,6 +1675,9 @@ static void scan_begin(void) __reentrant      // reentrant: its temporaries on t
     else if (!o->mem && o->vfo != scan_r[0] && (o->vfo < 30000000UL) == (scan_r[0] < 30000000UL))
         scan_r[o->vfo > scan_r[0]] = o->vfo;                    // the other slot is the far end
     else { scan_r[0] -= 100000UL; scan_r[1] += 100000UL; }    // 1 MHz either side
+#ifdef BOARD_TD_H8
+    if (scan_r[0] < RX_MIN) scan_r[0] = RX_MIN;
+#endif
 }
 
 #define STEP_833 9                          // steps[9]: 8.33 kHz, worked in thirds of 10 Hz on the 25 kHz raster
@@ -1666,7 +1696,7 @@ static void step_freq(int8_t d) __reentrant
             if (scanning && n == sl_chn()) return;    // a one-channel group: listen, don't retune it every 30 ms
             if (n) sl_chan(n); else note = "GROUP IS EMPTY";
         } else {
-            uint32_t f = SL.vfo, lo = 1800000UL, hi = 99999000UL;
+            uint32_t f = SL.vfo, lo = RX_MIN, hi = 99999000UL;
             uint16_t s = raster();
             if (scanning) { lo = scan_r[0]; hi = scan_r[1]; }
             uint8_t m = is833();                    // 8.33 kHz: the 25 kHz / 3 raster, in thirds of 10 Hz
@@ -1716,8 +1746,8 @@ static void entry_done(void) __reentrant
         // Six digits stop at 1 kHz, so 12.5 kHz channels like GMRS 1 (462.5625) can't be typed whole: a
         // last digit of 2 or 7 gets its half kilohertz, as other radios fill it in (462.562 -> 462.5625).
         if (entry_n == 6 && (entry[5] == '2' || entry[5] == '7')) v += 50;
-        if (v >= 1800000UL) set_vfo(v);        // six digits cap it at 999.999 MHz (typing ended weather mode)
-        else note = "18-999 MHz ONLY";
+        if (v >= RX_MIN) set_vfo(v);        // six digits cap it at 999.999 MHz (typing ended weather mode)
+        else note = RX_MIN_S "-999 MHz ONLY";
     }
     entry_n = 0;
     retune();
@@ -1817,7 +1847,7 @@ static void on_key(uint8_t k) __reentrant
     if (alert) { unpeek(); dirty = 1; return; }
     if (k == K_SIDE2) return;               // the flashlight: torch_run() times the presses, locked, in the menu, anywhere
     if (locked) {
-        if (lng && k == K_STAR) { locked = 0; dirty = 1; chime_ok(); }
+        if (lng && k == K_LOCK) { locked = 0; dirty = 1; chime_ok(); }
         else if (k < K_PTT) chime_no();
         return;
     }
@@ -1858,7 +1888,7 @@ static void on_key(uint8_t k) __reentrant
         else if (k == K_EXIT) { if (entry_n) entry_key(k); else save_done(0); }
         return;
     }
-    if (lng && k == K_STAR) { locked = 1; scanning = 0; dirty = 1; return; }
+    if (lng && k == K_LOCK) { locked = 1; scanning = 0; dirty = 1; return; }
     if (lng) { if (!entry_n) on_long(k); return; }
     if (wxm && (k <= K_9 || k >= K_EXIT)) wx_mode();   // a frequency, V/M, scan, A/B: weather mode ends first
     if (scanning && sl_mem() && (uint8_t)(k - K_0) < 9) {    // while scanning: 1-8 pick a group, 0 the scan list
@@ -1893,7 +1923,11 @@ static void on_key(uint8_t k) __reentrant
         else step_freq(DIR(k));
         break;
     case K_MENU: scanning = 0; menu = mlast; open_menu(); break;   // the receiver keeps on in the menu (Icom, Yaesu)
-    case K_HASH: scanning = 0; rev = 0; cfg.act ^= 1; retune(); break;           // A/B
+    case K_SLOT: scanning = 0; rev = 0; cfg.act ^= 1; retune(); break;           // A/B
+#ifdef BOARD_TD_H8
+    case K_LOCK: note = "HOLD # TO LOCK"; dirty = 1; break;
+    case K_BL: item_step(M_BT, 1); BT_ON = cfg.bt; dirty = 1; save_soon(); break;   // the menu's BLUETOOTH: its icon shows it
+#endif
     case K_STAR:                                                               // scan, or stop it
         if (scanning) { scan_stop(); break; }
         if (SQL_HELD) note = "SQUELCH IS OPEN";   // it would stop on every channel
@@ -2269,7 +2303,7 @@ static void codes_screen(void)
                 buf[0] = '1' + i; buf[1] = ' ';
                 for (k = 2, j = i << 3; CODES[j] < 16; j++) buf[k++] = dtmf_chars[CODES[j]];
                 buf[k] = ed && i == lsel ? '_' : k > 2 ? ' ' : '-';
-                pad_to(buf + k + 1, 21);
+                pad_to(buf + k + 1, COLS);
                 list_row(14 + 12 * i, i == lsel, ed ? P_HI : P_ACC);
             }
             lrows = 0;
@@ -2424,7 +2458,7 @@ static __xdata uint16_t ink;               // the colour px() draws in
 static void px(uint8_t x, uint8_t y) __reentrant { lcd_fill(x, y, 1, 1, ink); }
 static void pair(uint8_t d, uint8_t y) __reentrant   // pixels d either side of the centre line
 {
-    px(64 - d, y); px(64 + d, y);
+    px(MIDX(64) - d, y); px(MIDX(64) + d, y);
 }
 static void ring(uint8_t r) __reentrant   // a radio ring of radius r round the tip, ~40 degrees each side
 {
@@ -2438,18 +2472,18 @@ static void splash(void) __reentrant
 {
     static const __code uint8_t brace[8] = {0, 3, 2, 1, 0, 1, 2, 3};   // the X braces' offset in quarters of the half width
     static const __code uint8_t fade[8] = {P_ACC, P_ACC, P_ACC, P_DIM, P_DIM, P_DIM, P_BAR, P_BAR};   // a ring's colour by step
-    static const __code label_t l[] = {{34, 88, 2, P_FG, BOARD_NAME}, {25, 106, 1, P_ACC, "open firmware"}, {(W - 6 * (sizeof VERSION - 1)) / 2, 118, 1, P_DIM, VERSION}};
+    static const __code label_t l[] = {{MIDX(34), 88, 2, P_FG, BOARD_NAME}, {MIDX(25), 106, 1, P_ACC, "open firmware"}, {(W - 6 * (sizeof VERSION - 1)) / 2, 118, 1, P_DIM, VERSION}};
     uint8_t y, w, j;
-    lcd_fillp(16, 80, 96, 1, P_DIM);
+    lcd_fillp(MIDX(16), 80, 96, 1, P_DIM);
     for (y = 79; y >= 16; y--) {            // the mast, row by row: legs, X braces, a rung every 8 rows
         w = (y - 8) / 6; j = y & 7;
         ink = c_dim;
         if (j) pair(w * brace[j] >> 2, y);
-        else lcd_fillp(65 - w, y, 2 * w - 1, 1, P_ACC);
+        else lcd_fillp(MIDX(65) - w, y, 2 * w - 1, 1, P_ACC);
         ink = c_fg; pair(w, y);
         if (!j) delay_ms(25);
     }
-    lcd_fillp(64, 9, 1, 7, P_FG);            // the antenna
+    lcd_fillp(MIDX(64), 9, 1, 7, P_FG);            // the antenna
     for (y = 0; y < 13; y++) {              // two rings, 4 frames apart, 11 px a frame, fading as they go
         for (j = 0; j <= 4; j += 4) {
             w = y - j;                      // this ring's step, 0-8 (wraps above 8 before its start)
@@ -2458,7 +2492,7 @@ static void splash(void) __reentrant
             if (w) ring(w * 11 - 3);
             if (w < 8) { ink = pal[fade[w]]; ring(w * 11 + 8); }
         }
-        lcd_fillp(63, TIP - 1, 3, 3, P_ACC - (y & 2));
+        lcd_fillp(MIDX(63), TIP - 1, 3, 3, P_ACC - (y & 2));
         delay_ms(27);
     }
     draw_labels(l, 3);

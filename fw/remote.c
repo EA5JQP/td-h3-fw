@@ -93,6 +93,9 @@ void remote_poll(void) __reentrant          // from key_scan, so every screen he
         else if (c == 'V') want_voice = 1;
         else if (c & 0x80) {
             c &= 0x7F;
+#ifdef BOARD_TD_H8
+            if (c > K_HASH) c += K_PTT - K_HASH - 1;   // tdh3 numbers the keys as on the TD-H3: PTT is next after #
+#endif
             if (!(c && c == rprev && !rkey)) rkey = c >= K_PTT && c != K_SIDE2 ? K_NONE : c;
             rprev = c;
             break;                          // one key byte a pass: a hold and its release read together never pressed

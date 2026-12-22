@@ -1,5 +1,5 @@
 ; asm-for: main.c draw_slot
-; c-sha256: 7299c9fd67a3fc2c
+; c-sha256: 50e88acdf02077db
 ; draw_slot: slot A (i 0, y 14) or B (i 1, y 73): letter and name, memory number (slot_label), the
 ; frequency in the DIGITS style (freq_text: only the digits that changed on a fast redraw), the two
 ; small digits below 1 kHz, the mode/power/shift/

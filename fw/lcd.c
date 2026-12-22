@@ -2,8 +2,8 @@
 // D/C on P0.6, reset on P0.7, CS tied low. The init sequence is the one stock sends.
 #include "fw.h"
 
-#ifdef BOARD_TD_H8      // a 160 x 128 panel, landscape: the 128 x 128 screen in its middle
-#define X_OFS 16
+#ifdef BOARD_TD_H8      // a 160 x 128 panel, landscape, with a blank margin at each side
+#define X_OFS MARGIN
 #define MADCTL 0x60
 #else
 #define X_OFS 32        // stock's column window starts at 32 with MADCTL 0xA0
@@ -154,9 +154,9 @@ void lcd_clear(void)
 {
     uint8_t m = mirror;
     lcd_fillp(0, 0, W, H, P_BG);
-    mirror = 0;                             // a watching computer knows of 128 columns
-    lcd_fillp((uint8_t)-X_OFS, 0, X_OFS, H, P_BG);   // the margins: the panel's columns 0-15 and 144-159
-    lcd_fillp(W, 0, X_OFS, H, P_BG);
+    mirror = 0;                             // a watching computer has no margins
+    lcd_fillp((uint8_t)-MARGIN, 0, MARGIN, H, P_BG);
+    lcd_fillp(W, 0, MARGIN, H, P_BG);
     mirror = m;
 }
 #else

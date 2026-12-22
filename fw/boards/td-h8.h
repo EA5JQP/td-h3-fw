@@ -33,8 +33,15 @@ __sbit __at(0xDB) AMP_ON;    // P5.3
 #error "the TD-H8 build is receive only so far: build it with -DNO_TX"
 #endif
 #define RF_AT1846S                          // bk_at1846s.c on rf_at1846s.c
+#define RX_MIN 13700000UL                   // the AT1846S has no AM, so the air band and what is under it are left out
+#define RX_MIN_S "137"
 #define MODE_MAX MOD_FM                     // the chip has no AM or SSB
 #define TAIL_TONE 0                         // and no 55 Hz tail detector
+#define MARGIN 10                           // columns left blank at each side: the case hides the panel's edges from an angle
+#define W 140                               // the screens' width, a plain number: SDCC takes a sum over 127 for an overflow
+#if W + 2 * MARGIN != 160
+#error "the margins and W make up the panel's 160 columns"
+#endif
 #define BATT_AIN 12                         // P4.0
 #define BATT_UV_PER_COUNT 3115UL            // 7970 mV read 2559, measured on one radio
 #define BOARD_NAME "TD-H8"

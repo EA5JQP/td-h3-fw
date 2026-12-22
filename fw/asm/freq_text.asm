@@ -1,5 +1,5 @@
 ; asm-for: main.c freq_text
-; c-sha256: 259823e487afc12e
+; c-sha256: 0f0faf321ebca400
 ; freq_text: a slot's frequency from buf + k in the DIGITS style: CLASSIC through lcd_text, ARCADE
 ; and LCD as fills (each shape a list of rectangles in main.c's tables), not mirrored: REMOTE gets
 ; CLASSIC's text.

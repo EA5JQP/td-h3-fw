@@ -66,6 +66,27 @@ def shot(c, name):
             f.write(png(c.lcd))
 
 
+def pixels(c):
+    """{(column, row): colour} as the panel holds it, from every byte sent to it."""
+    mem, m, arg, x, y, hi = {}, 0, [], 0, 0, None
+    for dc, v in c.lcd:
+        if not dc:
+            m, arg, hi = v, [], None
+            if v == 0x2C: x, y = x0, y0
+        elif m in (0x2A, 0x2B):
+            arg.append(v)
+            if len(arg) == 4 and m == 0x2A: x0, x1 = arg[1], arg[3]
+            elif len(arg) == 4: y0, y1 = arg[1], arg[3]
+        elif m == 0x2C:
+            if hi is None: hi = v
+            else:
+                assert x < 160 and y < 128, 'drawn off the panel at %d, %d' % (x, y)
+                mem[x, y] = hi << 8 | v
+                hi, x = None, x + 1
+                if x > x1: x, y = x0, y + 1
+    return mem
+
+
 def test_boot():
     c = boot()
     shot(c, 'home')
@@ -142,15 +163,19 @@ def test_squelch_and_tone():
     c = boot()
     level, heard = -128, None
     c.rf.dbm, c.rf.tone = lambda f: level if f in (14550000, 43350000) else -128, lambda f: heard
-    c.run(3_000_000)
-    assert not c.levels()['AMP'] and c.rf.regs[0x30] & 0x80, 'not muted while the squelch is closed'
+    muted = 0
+    for _ in range(300):                    # the mute bit is clear for a moment in a retune: the receiver is off then
+        c.run(10_000)
+        assert not c.levels()['AMP'], 'the amplifier is on while the squelch is closed'
+        muted += c.rf.regs[0x30] >> 7 & 1
+    assert muted > 200, 'muted only %d looks of 300' % muted
     level = -80
     c.run(3_000_000)
     shot(c, 'open')
     assert c.levels()['AMP'] and not c.rf.regs[0x30] & 0x80 and c.levels()['RXLED'], 'a signal did not open it'
     level = -128
     c.run(3_000_000)
-    assert not c.levels()['AMP'] and c.rf.regs[0x30] & 0x80, 'did not close'
+    assert not c.levels()['AMP'], 'did not close'
     press(c, 'VFO'); press(c, 'UP')         # channel 2: 88.5 Hz
     level = -80
     for heard, want in ((None, 0), (1000, 0), (885, 1)):
@@ -197,6 +222,85 @@ def test_menu():
     for k in ('7', '8', '#'):
         longpress(c, k)
     assert menu() == 0xFF and awake(c), 'a hidden tool opened from its key'
+
+
+def test_margins():                         # the screens fill the panel but for 10 blank columns at each side
+    c = boot()
+    cols = lambda: {x for (x, y), p in pixels(c).items() if p}
+    assert min(cols()) >= 10 and 147 <= max(cols()) <= 149, (min(cols()), max(cols()))
+    press(c, 'MENU')
+    c.run(3_000_000)                        # the scroll bar comes last
+    assert 10 <= min(cols()) <= 11 and max(cols()) == 149, (min(cols()), max(cols()))
+    assert {x for x, y in pixels(c)} == set(range(160)), 'a margin was never painted'
+
+
+def test_no_air_band():                     # nothing under 137 MHz is tuned: typed, stepped to, a channel, saved, scoped
+    ee = eeprom()
+    ee[0x20:0x28] = bcd(12150000, 4) * 2    # channel 2 on 121.500
+    c = boot(ee)
+    low = []
+    f0 = c.rf.freq
+    c.rf.dbm = lambda f: low.append(f) if f < 13700000 else -120
+    def typed(s):
+        for k in s: press(c, k)
+        return c.rf.freq()
+    assert typed('121500') == 14550000, c.rf.freq()
+    assert typed('136990') == 14550000, c.rf.freq()
+    assert typed('137000') == 13700000, c.rf.freq()
+    press(c, 'DOWN')
+    assert c.rf.freq() > 13700000, c.rf.freq()
+    assert typed('137000') == 13700000
+    longpress(c, '3')                       # the scope: its window starts at 137
+    c.run(25_000_000)
+    press(c, '2'); c.run(15_000_000)
+    press(c, 'EXIT'); c.run(3_000_000)
+    assert c.rf.freq() == 13700000, c.rf.freq()
+    press(c, 'VFO'); assert c.rf.freq() == 14550000, c.rf.freq()   # channel 1
+    press(c, 'UP'); assert c.rf.freq() == 44610000, c.rf.freq()    # over 2, to 12
+    press(c, '2'); press(c, 'MENU')
+    assert c.rf.freq() == 44610000, c.rf.freq()
+    assert not low, sorted(set(low))[:5]
+    ee = eeprom()
+    ee[0x1FC0 + 29:0x1FC0 + 33] = struct.pack('<I', 12150000)      # saved by an older image
+    assert boot(ee).rf.freq() >= 13700000
+
+
+def test_lock_and_bluetooth():
+    c = boot()
+    bt = lambda: c.levels()['BT_ON']
+    assert not bt()
+    press(c, 'BL'); assert bt()
+    shot(c, 'bt')
+    c.run(12_000_000)
+    assert c.ee.writes and all(0x1FC0 <= w < 0x1FF0 for w in c.ee.writes)
+    assert boot(bytearray(c.ee.mem)).levels()['BT_ON'], 'Bluetooth was not remembered'
+    press(c, 'BL'); assert not bt()
+    press(c, '#'); shot(c, 'hash')          # short: only says how
+    assert c.rf.freq() == 14550000
+    press(c, 'UP'); f = c.rf.freq(); assert f > 14550000
+    longpress(c, '*'); press(c, 'UP')       # * doesn't lock
+    assert c.rf.freq() != f, 'long * locked'
+    f = c.rf.freq()
+    longpress(c, '#'); shot(c, 'locked')
+    for k in ('UP', 'AB', 'BL'): press(c, k)
+    assert c.rf.freq() == f and not bt(), 'not locked'
+    longpress(c, '*'); press(c, 'UP'); assert c.rf.freq() == f, 'long * unlocked'
+    longpress(c, '#'); press(c, 'UP'); assert c.rf.freq() > f, 'still locked'
+
+
+def test_remote_keys():                     # tdh3's numbers are the TD-H3's: 12 UP, 17-18 PTT and PTT-B (refused), 19 the flashlight
+    ee = eeprom()
+    ee[0x1FC4] |= 0x40                      # REMOTE on
+    c = boot(ee)
+    def send(n):
+        c.uart_in += bytes([0x80 | n]); c.run(600_000)
+        c.uart_in += b'\x80'; c.run(2_500_000)
+    c.uart_baud = 1_000_000
+    send(12); assert c.rf.freq() > 14550000, c.rf.freq()
+    f = c.rf.freq()
+    for n in (17, 18): send(n)
+    assert c.rf.freq() == f and not c.levels()['BT_ON'], 'PTT was taken for A/B or BL'
+    send(19); assert c.levels()['LAMP'], 'the flashlight did not light'
 
 
 def test_squelch_setting():

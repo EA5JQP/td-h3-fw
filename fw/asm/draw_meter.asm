@@ -1,5 +1,5 @@
 ; asm-for: main.c draw_meter
-; c-sha256: f0847c7b7fca6cb4
+; c-sha256: baa2a51886dd0c0e
 ; draw_meter: the meter row between the slots, with its private helpers m_fill, m_text and bar_x
 ; (main.c has the C originals). On receive the S-meter bar and "S9+11 ... -102dBm", on transmit the
 ; mic level and the TX clock "   116s". A station heard: its receive timer " 0:42" in the middle.

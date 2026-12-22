@@ -1,7 +1,19 @@
 // Spectrum scope and freq find: two full-screen modes that hand back a frequency.
 #include "fw.h"
 
-#define N 64                                // points, 2 px each
+#define N (W / 2)                           // points, 2 px each: 64
+#if N & (N - 1)
+#define WRAP(c) ((uint8_t)(c) % N)
+#define POINT(j) ((uint8_t)((uint16_t)(j) * 9 % N))   // every 9th point, wrapping: each one once, as N is no multiple of 3
+#if N % 3 == 0
+#error "POINT would skip points"
+#endif
+#define MEAN(sum) ((sum) / N)
+#else                                       // the same for a power of two
+#define WRAP(c) ((c) & (N - 1))
+#define POINT(j) (((j) & 7) << 3 | (j) >> 3)
+#define MEAN(sum) ((sum) >> 6)
+#endif
 __xdata uint8_t scr_buf[SCR_BUF];          // 2 * N + 10 + sizeof sc here
 // In the screen buffer (fw.h): the bar heights now, the peaks (both in px, as drawn), the readout
 // text, and the sweep's state.
@@ -77,6 +89,13 @@ static void column(uint8_t i, uint8_t h, uint8_t p, uint8_t cursor)
 
 static __xdata uint32_t start;              // the scope's window: point i is at(i)
 static __xdata uint16_t step;
+#ifdef BOARD_TD_H8                          // the window stops at the lowest frequency, the cursor still on the slot's
+#define SCOPE_LOW() do { if (start < RX_MIN) start = RX_MIN; } while (0)
+#define SCOPE_CUR ((uint8_t)((center - start) / st))
+#else
+#define SCOPE_LOW()
+#define SCOPE_CUR (N / 2)
+#endif
 static uint32_t at(int8_t i) __reentrant { return start + (int32_t)step * i; }
 static void readout(void) { freq_txt(at(sc.cur)); lcd_text(0, 0, s, 1, P_FG); }   // the cursor's frequency
 static void frame(void)                     // the title and key lines; 5's and 1's say what they switch to
@@ -192,6 +211,7 @@ uint32_t scope(uint32_t center, uint16_t st) __reentrant
     step = st;
     start = center;
     start = at(-N / 2);
+    SCOPE_LOW();
 
     maps_ok = 0;                            // the screen buffer holds radio.c's bitmaps too (fw.h)
     bk_af(0);
@@ -201,12 +221,12 @@ uint32_t scope(uint32_t center, uint16_t st) __reentrant
     lcd_clear();
     xset(scr_buf, 0, (uint8_t)(2 * N + 10 + sizeof sc - 1));
     sc.base = 255;
-    sc.cur = N / 2;
+    sc.cur = SCOPE_CUR;
     for (;;) {
         sc.sum = 0;
         sc.over = sc.reach = 0;
         for (j = 0; j < N; j++) {           // every 8th point, 8 times over: the whole width moves every ~70 ms
-            i = (j & 7) << 3 | j >> 3;
+            i = POINT(j);
             if (sc.hear) j--;               // listening: the sweep waits on this point
             else look(i);
             WDT_KICK();
@@ -224,17 +244,17 @@ uint32_t scope(uint32_t center, uint16_t st) __reentrant
             if (k == K_1) {
                 hear(!sc.hear);
                 frame();
-            } else if (k == K_UP || k == K_DOWN) move((sc.cur + (k == K_UP ? 1 : N - 1)) & (N - 1));   // one step, wrapping
+            } else if (k == K_UP || k == K_DOWN) move(WRAP(sc.cur + (k == K_UP ? 1 : N - 1)));   // one step, wrapping
             else if (k == K_4 || k == K_6) {    // to the next bar that has shown a signal (SIGNAL)
                 uint8_t c = sc.cur, n = N - 1;
-                do c = (c + (k == K_6 ? 1 : N - 1)) & (N - 1); while (peak[c] <= SIGNAL && --n);
+                do c = WRAP(c + (k == K_6 ? 1 : N - 1)); while (peak[c] <= SIGNAL && --n);
                 if (n) move(c);
             } else if (k == K_2 || k == K_8 || k == K_0 || k == K_5) {   // new window, peaks cleared, or SLOW: start clean
                 hear(0);
                 if (k == K_5) {             // and a new scale
                     sc.slow ^= 1;
                     sc.base = 255;
-                } else if (k != K_0) start = at(k == K_8 ? N / 4 : -N / 4);
+                } else if (k != K_0) { start = at(k == K_8 ? N / 4 : -N / 4); SCOPE_LOW(); }
                 xset(scr_buf, 0, (uint8_t)CLR);
                 lcd_fillp(0, TOP, W, WF + WF_H - TOP, P_BG);
                 break;
@@ -243,10 +263,10 @@ uint32_t scope(uint32_t center, uint16_t st) __reentrant
         }
         if (j == N) {                       // a whole sweep: the scale follows the noise
             k = sc.prev = sc.base;
-            if (k == 255) sc.base = sc.prev = (sc.sum >> 6) - 3;   // the first: the average, less 3 dB
+            if (k == 255) sc.base = sc.prev = MEAN(sc.sum) - 3;   // the first: the average, less 3 dB
             else {
-                if (sc.over > 52) sc.base++;
-                else if (sc.reach < 44) sc.base--;
+                if (sc.over > N * 13 / 16) sc.base++;
+                else if (sc.reach < N * 11 / 16) sc.base--;
                 if (++sc.row == WF_H) sc.row = 0;   // the next row down, and the one under it blanked
                 if ((k = sc.row + 1) == WF_H) k = 0;
                 lcd_fillp(0, WF + k, W, 1, P_BG);

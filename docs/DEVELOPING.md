@@ -31,6 +31,10 @@ Screens are laid out for the panel's exact 128 x 128 pixels, with no rows or col
 - Gaps between the blocks of a screen are spread evenly; the home screen's layout comment above
   `METER_Y` in `fw/main.c` lists its rows. A new screen or line takes its rows from that budget,
   not from wherever the last line happened to end.
+- The TD-H8's panel is 160 wide and as tall, with `MARGIN` (10) blank columns at each side, which its case
+  hides from an angle: its screens are `W` = 140 wide. A position in the middle of a screen is written `MIDX(x)` and one
+  at its right edge `ENDX(x)`, `x` being the TD-H3's; a full line is `COLS` characters (21, there 23). On the
+  TD-H3 they are the plain numbers, so its code doesn't change. `tdh3`'s screen view shows the first 128 columns only.
 - The boot screen is the exception: `tools/tdh3` redraws the same pixels, so it moves only with the
   flasher.
 
@@ -361,6 +365,13 @@ only the TD-H8 changes: compare them with `VER` fixed.
 Menu items left out (`hidden_items`, main.c; the others keep their numbers): AM and SSB, attenuator, compander,
 6.25 kHz, tail tone, FREQ FIND and the weather alert, which the AT1846S can't do or isn't known to; BRIGHTNESS, DIM
 and KEY LIGHT, as the backlight only goes on and off; FM radio, VOX, DTMF, CALL ID and mic gain, to come.
+
+Nothing under 137 MHz (`RX_MIN`) is tuned: the AT1846S has no AM, so the air band is no use. Channels stored there
+are stepped over. The upper end is still the TD-H3's, wider than the chip's bands.
+
+Keys that differ from the TD-H3's: A/B has its own key; holding `#` locks and unlocks, as stock does (a short press
+says so), and long `*` does nothing; `BL` turns Bluetooth on and off, as the menu does. `tdh3 remote` still sends
+the TD-H3's key numbers, which `remote.c` translates, so it can't press A/B or `BL`.
 
 `tdh3`'s channel, settings and restore commands know the TD-H3's EEPROM map only. The TD-H8 answers another hello
 (HARDWARE.md, EEPROM), so they can't reach it. `tdh3 firmware flash FILE` doesn't use that; `tdh3 update` would

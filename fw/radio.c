@@ -179,7 +179,7 @@ uint8_t chan_load(uint8_t n)
     if (!is_valid(n) || !rec_read(n)) return 0;
     ch.rx = bcd32(rec);
     ch.tx = (rec[4] & rec[5] & rec[6] & rec[7]) == 0xFF ? 0 : bcd32(rec + 4);   // FF..: no TX (CHIRP "off")
-    if (ch.rx - MHZ(18) > MHZ(1300 - 18)) return 0;   // erased or garbage: under 18 or over 1300 MHz
+    if (ch.rx - RX_MIN > MHZ(1300) - RX_MIN) return 0;   // erased or garbage: under 18 (RX_MIN) or over 1300 MHz
     ch.rx_tone = tone(rec + 8);
     ch.tx_tone = tone(rec + 10);
     ch.narrow = rec[14] >> 3 & 1;
@@ -222,6 +222,9 @@ uint8_t chan_next(uint8_t n, int8_t dir, uint8_t inlist, uint8_t groups) __reent
         // byte 15 FF is all eight groups when byte 13 marks it ours, none on stock's records
         if (groups && (!ee_read(0x10 * n + 13, rec, 3) || rec[2] == 0xFF && (rec[0] & 3) != GRP_OURS
                        || !(rec[2] & groups))) continue;
+#ifdef BOARD_TD_H8
+        if (!rec_read(n) || bcd32(rec) < RX_MIN) continue;   // an air band channel: stepped and scanned over
+#endif
         return n;
     }
     return 0;

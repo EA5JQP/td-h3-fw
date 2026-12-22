@@ -24,14 +24,14 @@ uint8_t fm_mode(__xdata uint16_t *khz100, uint8_t wx) { (void)khz100; (void)wx; 
 // only the one scanned is an output, at 0, so two keys in a column never short a high row to a low one.
 //        P3.4   P3.3  P3.2  P3.1  P3.0
 // P1.7   MENU    1     4     7     VFO
-// P1.6   UP      2     5     8     (BL)
+// P1.6   UP      2     5     8     BL
 // P1.5   DOWN    3     6     9     A/B
 // P1.4   EXIT    *     0     #
 // The flashlight and side keys close P1.7 and P1.6 onto one column at once: P3.4, P3.3 and P3.2.
 // PTT is P1.1, which is also USB-C's receive line.
 static const __code uint8_t map[4][5] = {
-    {K_MENU, K_1, K_4, K_7, K_EXIT}, {K_UP, K_2, K_5, K_8, K_NONE},   // V/M on both VFO and EXIT
-    {K_DOWN, K_3, K_6, K_9, K_HASH}, {K_EXIT, K_STAR, K_0, K_HASH, K_NONE},
+    {K_MENU, K_1, K_4, K_7, K_EXIT}, {K_UP, K_2, K_5, K_8, K_BL},   // V/M on both VFO and EXIT
+    {K_DOWN, K_3, K_6, K_9, K_AB}, {K_EXIT, K_STAR, K_0, K_HASH, K_NONE},
 };
 uint8_t ptt_ok, ptt_key;                    // as keys.c has them
 
