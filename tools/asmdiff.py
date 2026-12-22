@@ -2,6 +2,7 @@
 
     cd fw && make asm cref && python3 ../tools/asmdiff.py            # every function below
     python3 ../tools/asmdiff.py lcd_text_bg -n 5000                   # one, more cases
+    make h8fw h8cref && python3 ../tools/asmdiff.py --h8              # the TD-H8's
 
 Boots build/td-h3-asm.bin (ASM=1, `make asm`) and build/td-h3-c.bin (all C, `make cref`) to the main loop once,
 then for each case restores that state in both, sets the same inputs by symbol name, calls the
@@ -22,13 +23,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.join(HERE, '..', 'fw')
 sys.path.insert(0, FW)
 import test_fw  # noqa: E402
+H8 = '--h8' in sys.argv
+if H8:
+    import test_h8fw  # noqa: E402
 
 RET = 0xF7F0            # past the image: zeros, never code
 XBUF = 0x0C00           # test strings in XDATA: past the 1,280 B the firmware uses
 CBUF = 0xF000           # and in code space, past the image (the emulator's code array is writable)
 PTRS = {'_sl', '_ee_read_PARM_2'}   # XDATA pointers: compared and translated by what they point into
 TIME = {'_ticks'}         # the tick count: an EEPROM read runs with interrupts on, so it moves with speed
-K = {m.group(1): int(m.group(2), 0) for m in re.finditer(r'^(\w+) = (\S+)$', open(os.path.join(FW, 'build', 'asm.inc')).read(), re.M)}
+K = {m.group(1): int(m.group(2), 0) for m in re.finditer(r'^(\w+) = (\S+)$', open(os.path.join(FW, 'build', 'h8' if H8 else '', 'asm.inc')).read(), re.M)}
 CFG = lambda field, i=0: 'cfg+%d' % (K['CFG_' + field] + i)   # a cfg_t field, by asm.inc's offsets
 SFR_SKIP = {0x81, 0x82, 0x83, 0xD0, 0xE0, 0xF0, 0x88, 0x8A, 0x8B, 0x8C, 0x8D}   # SP, DPTR, PSW, A, B; timer 0/1 counts and overflow flags (time, not behaviour)
 
@@ -39,9 +43,10 @@ class Image:
         d = os.path.join(os.path.dirname(path), os.path.basename(path)[:-4])
         self.code, self.vars = {}, {}            # name -> address; (module, name) -> (space, address, size)
         mp = open(os.path.join(d, 'fw.map')).read()
-        for m in re.findall(r'^\S*/(\w+)\.rel\s', mp[mp.index('Files Linked'):], re.M):   # only what this image linked:
+        for m in re.findall(r'^\S*/([\w-]+)\.rel\s', mp[mp.index('Files Linked'):], re.M):   # only what this image linked:
             self._rst(os.path.join(d, m + '.rst'), m)                                      # a build keeps stale listings
-        self.cpu = test_fw.boot(path)
+        self.cpu = test_h8fw.boot(fw=path) if H8 else test_fw.boot(path)
+        self.rf = self.cpu.rf if H8 else self.cpu.bk
         scan = self.code['_key_scan']           # snapshot at the top of a key scan: no BK4819 or LCD transfer half done,
         assert self.cpu.run(3_000_000, until=lambda: self.cpu.pc == scan)   # whose chip-side state reset() can't restore
         self.cpu.uart_baud = None                # any speed: REMOTE's bytes are kept whatever the port's rate
@@ -127,7 +132,9 @@ class Image:
         c.iram[:], c.sfr[:], c.xram[:] = i, s, x
         c.idle, c.in_isr = False, []
         c.lcd, c.uart_out[:], c.uart0_out[:] = [], b'', b''
-        c.bk.writes, c.bk.reads, c.fm.txns = [], [], []
+        self.rf.writes, self.rf.reads = [], []
+        if not H8:
+            c.fm.txns = []
         c.sp_max = 0
 
     def poke(self, name, data):                 # name or name+offset; data bytes, or ('&', var, offset): its address
@@ -155,7 +162,7 @@ class Image:
             'ret': (c.sfr[0x82], c.sfr[0x83], c.sfr[0xF0], c.sfr[0xE0])[:self.ret],
             'sp': c.sfr[0x81] - len(stack) - base,
             'lcd': c.lcd, 'uart': bytes(c.uart_out), 'uart0': bytes(c.uart0_out),
-            'bk': list(c.bk.writes), 'fm': list(c.fm.txns),
+            'bk': list(self.rf.writes), 'fm': list(c.fm.writes if H8 else c.fm.txns),
             'sfr': {a: c.sfr[a] for a in range(0x80, 0x100) if a not in SFR_SKIP},
         }, c.sp_max - (sp + 2)
 
@@ -290,8 +297,9 @@ def main():
     ap.add_argument('fn', nargs='*', default=sorted(CASES))
     ap.add_argument('-n', type=int, default=500)
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--h8', action='store_true', help="the TD-H8's images")
     a = ap.parse_args()
-    asm, c = Image(os.path.join(FW, 'build', 'td-h3-asm.bin')), Image(os.path.join(FW, 'build', 'td-h3-c.bin'))
+    asm, c = (Image(os.path.join(FW, 'build', f)) for f in (('td-h8.bin', 'td-h8-c.bin') if H8 else ('td-h3-asm.bin', 'td-h3-c.bin')))
     stale = subprocess.check_output([sys.executable, os.path.join(HERE, 'asmcheck.py'), 'stale'], text=True).split()
     if stale:
         print('asm stale (built from C, so nothing to compare): %s' % ' '.join(stale))
@@ -311,7 +319,10 @@ def main():
                     if name == '@adc':
                         img.cpu.adc = data
                     elif name.startswith('@bk'):         # a BK4819 register's reading, '@bk64'
-                        img.cpu.bk.regs[int(name[3:], 16)] = data
+                        if H8:
+                            img.rf.mic = data        # the AT1846S's voice level, REG_1A
+                        else:
+                            img.rf.regs[int(name[3:], 16)] = data
                     else:
                         img.poke(name, data)
                 for at, data in xram.items():

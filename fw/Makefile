@@ -54,7 +54,7 @@ build/asm.inc: $(SRC) fw.h hw.h ../tools/asmcheck.py
 build/$(OUT).bin: $(SRC) $(LINK:%=asm/%.asm) $(if $(LINK),build/asm.inc) fw.h hw.h build/version build/$(OUT).asm Makefile   # Makefile: new flags rebuild everything
 	@mkdir -p $(O)
 	@printf '%s\n' $(SRC) | xargs -P 0 -I @ $(SDCC) $(CFLAGS) -c @ -o $(O)/   # all at once: one sdcc per file
-	@for f in $(LINK); do $(AS) -plosgffw $(O)/$$f.rel asm/$$f.asm || exit 1; done
+	@for f in $(LINK); do $(AS) -plosgffw -Ibuild $(O)/$$f.rel asm/$$f.asm || exit 1; done
 	$(SDCC) $(CFLAGS) $(addprefix $(O)/,$(SRC:.c=.rel) $(LINK:=.rel)) -o $(O)/fw.ihx
 	@grep -Eq '00000000 +l_XINIT' $(O)/fw.map || { echo "initialized XDATA found (see XINIT in $(O)/fw.map): use plain assignments"; exit 1; }
 	$(MAKEBIN) -s 63488 -p $(O)/fw.ihx $@
@@ -85,14 +85,23 @@ build/td-h8-rxtest.bin: $(H8SRC) rf.h fw.h hw.h boards/td-h8.h Makefile
 #   make test-h8fw -> build them and run fw/test_h8fw.py
 H8FW = main.c sys.c lcd.c keys.c radio.c scan.c clone.c remote.c eeprom.c glyphs.c tones.c help.c fm.c bk_at1846s.c \
        rf_at1846s.c boards/td-h8-io.c
-H8CDEFS := $(shell python3 ../tools/asmcheck.py defs 0 "")   # all C: the asm is for the TD-H3's pins
+H8CDEFS := $(shell python3 ../tools/asmcheck.py defs 0 "")   # the receive test is all C
 H8FLAGS = $(filter-out $(CDEFS),$(CFLAGS)) $(H8CDEFS) $(H8RX) -I. -DBOARD_TD_H8
+# the firmware links the TD-H3's asm, assembled with this board's constants (build/h8/asm.inc);
+# make h8cref: all C, build/td-h8-c.bin, for tools/asmdiff.py --h8
+H8FWFLAGS = $(CFLAGS) $(H8RX) -I. -DBOARD_TD_H8
+$(shell echo '$(LINK)' | cmp -s - build/h8-$(OUT).asm || echo '$(LINK)' > build/h8-$(OUT).asm)
+build/h8/asm.inc: $(H8FW) fw.h rf.h hw.h boards/td-h8.h ../tools/asmcheck.py
+	python3 ../tools/asmcheck.py inc BOARD_TD_H8 && touch $@
+h8cref:
+	$(MAKE) ASM=0 OUT=td-h8-c build/td-h8-c.bin
 build/td-h8-rx.bin build/td-h8-rxtest.bin: H8RX = -DNO_TX
 h8fw: build/td-h8.bin build/td-h8-rx.bin
-build/td-h8.bin build/td-h8-rx.bin: build/%.bin: $(H8FW) fw.h rf.h hw.h boards/td-h8.h build/version Makefile
+build/td-h8.bin build/td-h8-rx.bin build/td-h8-c.bin: build/%.bin: $(H8FW) $(LINK:%=asm/%.asm) $(if $(LINK),build/h8/asm.inc) build/h8-$(OUT).asm fw.h rf.h hw.h boards/td-h8.h build/version Makefile
 	@mkdir -p build/$*
-	@printf '%s\n' $(H8FW) | xargs -P 4 -I @ $(SDCC) $(H8FLAGS) -c @ -o build/$*/
-	$(SDCC) $(H8FLAGS) $(addprefix build/$*/,$(notdir $(H8FW:.c=.rel))) -o build/$*/fw.ihx
+	@printf '%s\n' $(H8FW) | xargs -P 4 -I @ $(SDCC) $(H8FWFLAGS) -c @ -o build/$*/
+	@for f in $(LINK); do $(AS) -plosgffw -Ibuild/h8 build/$*/$$f.rel asm/$$f.asm || exit 1; done
+	$(SDCC) $(H8FWFLAGS) $(addprefix build/$*/,$(notdir $(H8FW:.c=.rel)) $(LINK:=.rel)) -o build/$*/fw.ihx
 	@grep -Eq '00000000 +l_XINIT' build/$*/fw.map || { echo "initialized XDATA found: use plain assignments"; exit 1; }
 	$(MAKEBIN) -s 63488 -p build/$*/fw.ihx $@
 	@echo "$@: $$(stat -c %s $@) bytes of 63488"
@@ -154,4 +163,4 @@ bump:
 clean:
 	rm -rf build
 
-.PHONY: all rxonly cref asm test h8 h8fw test-h8 test-h8rx test-h8fw budget screenshots demo wiki bump clean
+.PHONY: all rxonly cref asm test h8 h8fw h8cref test-h8 test-h8rx test-h8fw budget screenshots demo wiki bump clean

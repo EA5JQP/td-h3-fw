@@ -13,7 +13,7 @@
 
 	.module draw_slot
 	.optsdcc -mmcs51 --model-large
-	.include "../build/asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
+	.include "asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
 
 	.globl _draw_slot
 	.globl _cfg
@@ -217,7 +217,7 @@ _draw_slot:
 	dec	sp
 	dec	sp
 	dec	sp
-; for (k = 0; dc.name[k]; k++) ; lcd_text(64 - 3 * k, y, dc.name, 1, tc);
+; for (k = 0; dc.name[k]; k++) ; lcd_text(MIDX(64) - 3 * k, y, dc.name, 1, tc);
 	mov	dptr,#(_dc + CHAN_NAME)
 	mov	r7,#0
 00018$:	movx	a,@dptr
@@ -229,7 +229,7 @@ _draw_slot:
 	mov	b,#3
 	mul	ab
 	cpl	a
-	add	a,#65			; 64 - 3k
+	add	a,#(65 + MID_OFS)	; MIDX(64) - 3k
 	mov	r7,a
 	FR	FY
 	mov	r6,a
@@ -668,7 +668,7 @@ _draw_slot:
 	lcall	_tone_s
 	dec	sp
 	dec	sp
-; right(p, dc.mode == MOD_USB ? sstep_s[cfg.sstep] : step_s[cfg.step], "K"); p = buf + 21;
+; right(p, dc.mode == MOD_USB ? sstep_s[cfg.sstep] : step_s[cfg.step], "K"); p = buf + COLS;
 00066$:	push	dpl
 	push	dph
 	mov	dptr,#(_dc + CHAN_MODE)
@@ -702,11 +702,11 @@ _draw_slot:
 	mov	a,sp
 	add	a,#-4
 	mov	sp,a
-	mov	dptr,#(_buf + 21)
+	mov	dptr,#(_buf + COLS)
 	mov	a,#P_DIM
-; pad_to(p, 21); text1(0, y + 36, that colour); theme_apply();   c_bg and c_dim back
+; pad_to(p, COLS); text1(0, y + 36, that colour); theme_apply();   c_bg and c_dim back
 00069$:	push	acc
-	mov	a,#21
+	mov	a,#COLS
 	push	acc
 	lcall	_pad_to
 	dec	sp

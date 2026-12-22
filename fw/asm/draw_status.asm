@@ -11,7 +11,7 @@
 
 	.module draw_status
 	.optsdcc -mmcs51 --model-large
-	.include "../build/asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
+	.include "asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
 
 	.globl _draw_status
 	.globl _note
@@ -62,7 +62,7 @@ _draw_status:
 	jz	00009$
 00008$:	lcall	_dt_line
 	ljmp	00030$
-; else if (note) { draw_bottom(note, P_RED); lcd_icon(120, BOT_Y, icon_warn, P_RED); }
+; else if (note) { draw_bottom(note, P_RED); lcd_icon(ENDX(120), BOT_Y, icon_warn, P_RED); }
 00009$:	mov	a,_note
 	orl	a,(_note + 1)
 	jz	00010$
@@ -73,7 +73,7 @@ _draw_status:
 	mov	b,#GPTR_CODE
 	lcall	_draw_bottom
 	dec	sp
-	mov	r7,#120
+	mov	r7,#(120 + END_OFS)
 	mov	r6,#BOT_Y
 	mov	dptr,#_icon_warn
 	mov	r5,#P_RED
@@ -281,7 +281,7 @@ _draw_status:
 	clr	a
 	movx	@dptr,a
 
-; pct = batt_pct(batt_cal()); n = 86 - 9 * (locked + cfg.bt + rang); buf[n / 6] = 0; dim
+; pct = batt_pct(batt_cal()); n = ENDX(86) - 9 * (locked + cfg.bt + rang); buf[n / 6] = 0; dim
 	lcall	_batt_cal
 	lcall	_batt_pct
 	push	dpl			; pct
@@ -297,7 +297,7 @@ _draw_status:
 00051$:	mov	b,#9
 	mul	ab
 	cpl	a
-	add	a,#87			; 86 - 9k
+	add	a,#(87 + END_OFS)	; ENDX(86) - 9k
 	push	acc			; n
 	mov	b,#6
 	div	ab
@@ -350,7 +350,7 @@ _draw_status:
 	mov	dptr,#_icon_bell
 	mov	r5,#P_ACC
 	lcall	00092$
-; n = num(buf, pct) - buf; buf[n] = '%'; buf[n + 1] = 0; text1(104 - 6 * n, 0, dim);
+; n = num(buf, pct) - buf; buf[n] = '%'; buf[n + 1] = 0; text1(ENDX(104) - 6 * n, 0, dim);
 00055$:	mov	a,sp
 	add	a,#-2
 	mov	r0,a
@@ -365,7 +365,7 @@ _draw_status:
 	mov	b,#6
 	mul	ab
 	cpl	a
-	add	a,#105			; 104 - 6n
+	add	a,#(105 + END_OFS)	; ENDX(104) - 6n
 	mov	r7,a
 	mov	a,#'%'
 	movx	@dptr,a
@@ -379,24 +379,24 @@ _draw_status:
 ; the battery: a 12x7 case and its tip, filled in 4 steps
 	mov	r0,sp
 	mov	ar3,@r0
-	mov	r7,#112
+	mov	r7,#(112 + END_OFS)
 	mov	r6,#1
 	mov	r5,#12
 	mov	r4,#7
-	lcall	fillr			; lcd_fillp(112, 1, 12, 7, dim)
-	mov	r7,#113
+	lcall	fillr			; lcd_fillp(ENDX(112), 1, 12, 7, dim)
+	mov	r7,#(113 + END_OFS)
 	mov	r6,#2
 	mov	r5,#10
 	mov	r4,#5
 	mov	r3,#P_BG
-	lcall	fillr			; lcd_fillp(113, 2, 10, 5, P_BG)
+	lcall	fillr			; lcd_fillp(ENDX(113), 2, 10, 5, P_BG)
 	mov	r0,sp
 	mov	ar3,@r0
-	mov	r7,#124
+	mov	r7,#(124 + END_OFS)
 	mov	r6,#3
 	mov	r5,#2
 	mov	r4,#3
-	lcall	fillr			; lcd_fillp(124, 3, 2, 3, dim)
+	lcall	fillr			; lcd_fillp(ENDX(124), 3, 2, 3, dim)
 	mov	a,sp
 	add	a,#-2
 	mov	r0,a
@@ -408,10 +408,10 @@ _draw_status:
 	mov	r5,a			; (pct + 12) / 25 * 2
 	mov	r0,sp
 	mov	ar3,@r0
-	mov	r7,#114
+	mov	r7,#(114 + END_OFS)
 	mov	r6,#3
 	mov	r4,#3
-	lcall	fillr			; lcd_fillp(114, 3, that, 3, dim)
+	lcall	fillr			; lcd_fillp(ENDX(114), 3, that, 3, dim)
 	dec	sp
 	dec	sp
 	dec	sp

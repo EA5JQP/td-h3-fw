@@ -12,7 +12,7 @@
 
 	.module lcd_fill
 	.optsdcc -mmcs51 --model-large
-	.include "../build/asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
+	.include "asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
 
 	.globl _lcd_fill
 	.globl _mirror

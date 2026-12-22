@@ -20,7 +20,7 @@
 
 	.module lcd_text_bg
 	.optsdcc -mmcs51 --model-large
-	.include "../build/asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
+	.include "asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
 
 	.globl _lcd_text_bg
 	.globl _lcd_text_bg_PARM_2
@@ -103,7 +103,7 @@ _lcd_text_bg:
 	lcall	__gptrget		; a = *s; keeps r0-r7
 	jz	00090$
 	mov	r6,a			; r6 = the character
-; r5 = cw = 6 * scale; stop unless x <= W - cw, as x + cw <= 128 in 9 bits
+; r5 = cw = 6 * scale; stop unless x <= W - cw, as x + cw <= W in 9 bits
 	mov	dptr,#_lcd_text_bg_PARM_4
 	movx	a,@dptr
 	mov	r7,a
@@ -115,7 +115,7 @@ _lcd_text_bg:
 	mov	r4,a			; r4 = x
 	add	a,r5
 	jc	00090$
-	add	a,#0x7F
+	add	a,#(255 - W)
 	jc	00090$
 ; window(x, y - text_pad, cw, 8 * scale + 2 * text_pad);   the character kept on the stack over it
 	mov	r0,sp

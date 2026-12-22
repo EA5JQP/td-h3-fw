@@ -11,7 +11,7 @@
 
 	.module freq_text
 	.optsdcc -mmcs51 --model-large
-	.include "../build/asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
+	.include "asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
 
 	.globl _freq_text
 	.globl _cfg
@@ -52,15 +52,15 @@ _freq_text:
 	movx	a,@dptr
 	anl	a,#CFG_DIGITS_MASK
 	mov	r6,a
-; CLASSIC's place: x = big ? 32 + 12 * k : 116 (r3), y + (big ? 9 : 17) (r4 the 9 or 17)
-	mov	r3,#116
+; CLASSIC's place: x = big ? 32 + 12 * k : 116 (r3; every x here + MID_OFS, 0 at 128 wide), y + (big ? 9 : 17) (r4 the 9 or 17)
+	mov	r3,#(116 + MID_OFS)
 	mov	r4,#17
 	mov	a,r5
 	jz	00001$
 	mov	a,r7
 	mov	b,#12
 	mul	ab
-	add	a,#32
+	add	a,#(32 + MID_OFS)
 	mov	r3,a
 	mov	r4,#9
 00001$:	mov	a,r6
@@ -157,7 +157,7 @@ _freq_text:
 	movx	@dptr,a
 00009$:
 ; x = 5; for (o = 0; o < k && o < 7; o++) x += buf[o] == '.' ? 5 : 16;   r3 = x, r2 = o
-	mov	r3,#5
+	mov	r3,#(5 + MID_OFS)
 	mov	r2,#0
 	mov	dptr,#_buf
 00014$:	mov	a,r2
@@ -183,11 +183,11 @@ _freq_text:
 	movx	a,@dptr
 	push	acc
 	mov	r2,#11
-	mov	r4,#122
+	mov	r4,#(122 + MID_OFS)
 	mov	a,fbig
 	jz	00022$
 	mov	r2,#18
-	mov	r4,#105
+	mov	r4,#(105 + MID_OFS)
 00022$:	mov	a,r2
 	clr	c
 	subb	a,fa

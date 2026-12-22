@@ -4,6 +4,7 @@
     python3 tools/asmcheck.py defs ASM CFUN     # -DC_<NAME> for every function built from C
     python3 tools/asmcheck.py stale             # the asm functions whose C changed since the asm was written
     python3 tools/asmcheck.py inc               # fw/build/asm.inc: layout and constants, from the C
+    python3 tools/asmcheck.py inc BOARD_TD_H8   # fw/build/h8/asm.inc: the same for the TD-H8
     python3 tools/asmcheck.py update <fn>       # after redoing <fn>'s asm: record its C's hash in the .asm
 
 Each fw/asm/<fn>.asm starts with
@@ -28,7 +29,7 @@ SRC = ('main.c', 'sys.c', 'lcd.c', 'eeprom.c', 'bk4819.c', 'keys.c', 'radio.c', 
 # What the asm may name, as C expressions evaluated by SDCC against main.c (so fw.h, hw.h and main.c's
 # own types and defines are all in scope). NAME = value in asm.inc.
 CONSTS = {
-    'W': 'W', 'H': 'H', 'BOT_Y': 'BOT_Y', 'METER_Y': 'METER_Y', 'RED': 'RED',
+    'W': 'W', 'H': 'H', 'COLS': 'COLS', 'MID_OFS': 'MIDX(0)', 'END_OFS': 'ENDX(0)', 'BOT_Y': 'BOT_Y', 'METER_Y': 'METER_Y', 'RED': 'RED',
     'P_BG': 'P_BG', 'P_FG': 'P_FG', 'P_DIM': 'P_DIM', 'P_ACC': 'P_ACC', 'P_OK': 'P_OK', 'P_HI': 'P_HI',
     'P_BAR': 'P_BAR', 'P_RED': 'P_RED', 'T_RX': 'T_RX', 'T_TX': 'T_TX',
     'PEEK_OTHER': 'PEEK_OTHER', 'PEEK_PRIO': 'PEEK_PRIO',
@@ -114,17 +115,19 @@ def linked(asm, cfun, quiet=False):
     return [fn for fn in asm_files() if fn not in skip]
 
 
-def inc():
-    """fw/build/asm.inc: CONSTS and BITS through SDCC, then hw.h's SFRs and SBITs."""
-    d = os.path.join(FW, 'build', 'asmk')
+def inc(board=None):
+    """fw/build/asm.inc (BOARD_TD_H8: fw/build/h8/asm.inc): CONSTS and BITS through SDCC, then hw.h's SFRs and SBITs."""
+    to = os.path.join(FW, 'build', 'h8') if board else os.path.join(FW, 'build')
+    d = os.path.join(to, 'asmk')
     os.makedirs(d, exist_ok=True)
-    src = ['#include "../../main.c"']
+    src = ['#include "main.c"']
     src += ['const __code uint16_t asmk_%s = %s;' % (k, v) for k, v in CONSTS.items()]
     src += ['const __code cfg_t asmk_b_%s = {.%s = 0x7F};' % (k, v) for k, v in BITS.items()]   # a bitfield keeps its own width
     open(os.path.join(d, 'asmk.c'), 'w').write('\n'.join(src) + '\n')
     sdcc = os.path.join(FW, '..', '.toolchain', 'sdcc-4.5.0', 'bin', 'sdcc')
     sdcc = sdcc if os.path.exists(sdcc) else 'sdcc'
-    subprocess.check_call([sdcc, '-mmcs51', '--model-large', '--std-c11', '-DVERSION="0"', '--disable-warning', '110',
+    subprocess.check_call([sdcc, '-mmcs51', '--model-large', '--std-c11', '-DVERSION="0"', '--disable-warning', '110', '-I' + FW,
+                           *(['-D' + board] if board else []),
                            '-S', os.path.join(d, 'asmk.c'), '-o', os.path.join(d, 'asmk.asm')],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     data, cur = {}, None
@@ -149,10 +152,14 @@ def inc():
     out += ['ar%d = 0x%02X' % (i, i) for i in range(8)]    # register bank 0's R0-R7 as direct addresses, as SDCC's own
     out += ['GPTR_XDATA = 0x00', 'GPTR_DATA = 0x40', 'GPTR_CODE = 0x80']   # SDCC's generic pointer space byte (B)
     hw = open(os.path.join(FW, 'hw.h')).read()
+    regs = {}
+    if board:                                   # its pins, over the TD-H3's of the same name
+        hw += open(os.path.join(FW, 'boards', 'td-h8.h')).read()
     for kind, addr, name in re.findall(r'__(sfr|sbit) __at\s*\((0x[0-9A-Fa-f]+)\)\s+(\w+);', hw):
         if name.upper() not in KEYWORDS:
-            out.append('%s = %s' % (name, addr))
-    path = os.path.join(FW, 'build', 'asm.inc')
+            regs[name] = addr
+    out += ['%s = %s' % r for r in regs.items()]
+    path = os.path.join(to, 'asm.inc')
     text = '\n'.join(out) + '\n'
     if not os.path.exists(path) or open(path).read() != text:
         open(path, 'w').write(text)
@@ -183,7 +190,7 @@ def main():
     elif cmd == 'stale':
         print(' '.join(stale(quiet=True)))
     elif cmd == 'inc':
-        inc()
+        inc(*args)
     elif cmd == 'update':
         for fn in args:
             update(fn)

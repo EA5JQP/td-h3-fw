@@ -89,6 +89,13 @@ def awake(c):                               # the receiver on now, or once the b
     return c.run(10_000_000, until=lambda: c.rf.rx_on)
 
 
+def tuned(c):                               # what the radio is on: dual watch's glance at B's 446.000 is waited out
+    for _ in range(100):                    # steady: the two halves of a frequency are written one after the other
+        f = c.rf.freq(); c.run(20_000)
+        if f == c.rf.freq() != 44600000: break
+    return c.rf.freq()
+
+
 def shot(c, name):
     if os.environ.get('SHOTS'):
         with open(os.path.join(os.environ['SHOTS'], name + '.png'), 'wb') as f:
@@ -119,7 +126,7 @@ def pixels(c):
 def test_boot():
     c = boot()
     shot(c, 'home')
-    assert c.rf.freq() == 14550000 and awake(c), c.rf.freq()
+    assert tuned(c) == 14550000 and awake(c), tuned(c)
     p = c.levels()
     assert (p['VRX_P'], p['URX_P'], p['UTX_P'], p['VTX_P']) == (0, 1, 1, 1) and not p['AMP'] and not p['LAMP'], p
     assert c.sfr[0xC0] & 8, 'the backlight is off'
@@ -133,9 +140,9 @@ def test_boot():
 def test_first_boot():                      # no settings of ours yet: stock's channels are found and shown
     c = boot(eeprom(vfo=False))
     shot(c, 'first')
-    assert c.rf.freq() == 14550000 and awake(c)
+    assert tuned(c) == 14550000 and awake(c)
     press(c, 'UP')
-    assert c.rf.freq() == 43350000 and c.rf.regs[0x4A] == 8850, (c.rf.freq(), c.rf.regs[0x4A])
+    assert tuned(c) == 43350000 and c.rf.regs[0x4A] == 8850, (tuned(c), c.rf.regs[0x4A])
     c = boot(bytearray(b'\xff' * 8192))     # nor any channels: a VFO (dual watch looks at B now and then)
     assert c.run(10_000_000, until=lambda: c.rf.freq() == 14550000 and c.rf.rx_on), c.rf.freq()
 
@@ -144,14 +151,14 @@ def test_keys_tune():
     c = boot()
     for k in '433500':
         press(c, k)
-    assert c.rf.freq() == 43350000, c.rf.freq()
+    assert tuned(c) == 43350000, tuned(c)
     p = c.levels()
     assert (p['VRX_P'], p['URX_P']) == (1, 0), p
     press(c, 'UP')
-    up = c.rf.freq()
+    up = tuned(c)
     assert 0 < up - 43350000 <= 2500, up
     press(c, 'DOWN')
-    assert c.rf.freq() == 43350000
+    assert tuned(c) == 43350000
     press(c, 'AB')
     assert c.rf.freq() == 44600000, c.rf.freq()
     shot(c, 'b_side')
@@ -161,16 +168,16 @@ def test_channels():
     c = boot()
     press(c, 'VFO')
     shot(c, 'channel')
-    assert c.rf.freq() == 14550000
+    assert tuned(c) == 14550000
     press(c, 'UP')
-    assert c.rf.freq() == 43350000 and c.rf.regs[0x4A] == 8850, (c.rf.freq(), c.rf.regs[0x4A])
+    assert tuned(c) == 43350000 and c.rf.regs[0x4A] == 8850, (tuned(c), c.rf.regs[0x4A])
     press(c, 'UP')
     shot(c, 'channel12')
-    assert c.rf.freq() == 44610000 and (c.rf.regs[0x4B], c.rf.regs[0x4C]) == (0x76, 0x3813), 'channel 12 (D023N) not next'
+    assert tuned(c) == 44610000 and (c.rf.regs[0x4B], c.rf.regs[0x4C]) == (0x76, 0x3813), 'channel 12 (D023N) not next'
     name = symbol(FW, '_ch') + 17
     assert bytes(c.xram[name:name + 5]) == b'DCS23', bytes(c.xram[name:name + 9])
     press(c, 'UP')
-    assert c.rf.freq() == 14550000, 'did not wrap to channel 1'
+    assert tuned(c) == 14550000, 'did not wrap to channel 1'
 
 
 def test_save_channel():
@@ -221,7 +228,7 @@ def test_scan():
     press(c, '*')
     assert c.run(60_000_000, until=lambda: c.levels()['AMP']), 'the scan never stopped'
     c.run(5_000_000)
-    assert c.rf.freq() == 44610000, c.rf.freq()
+    assert tuned(c) == 44610000, tuned(c)
 
 
 def test_dual_watch():
@@ -273,26 +280,26 @@ def test_no_air_band():                     # nothing under 137 MHz is tuned: ty
     c.rf.dbm = lambda f: low.append(f) if f < 13700000 else -120
     def typed(s):
         for k in s: press(c, k)
-        return c.rf.freq()
-    assert typed('121500') == 14550000, c.rf.freq()
-    assert typed('136990') == 14550000, c.rf.freq()
-    assert typed('137000') == 13700000, c.rf.freq()
+        return tuned(c)
+    assert typed('121500') == 14550000, tuned(c)
+    assert typed('136990') == 14550000, tuned(c)
+    assert typed('137000') == 13700000, tuned(c)
     press(c, 'DOWN')
-    assert c.rf.freq() > 13700000, c.rf.freq()
+    assert tuned(c) > 13700000, tuned(c)
     assert typed('137000') == 13700000
     longpress(c, '3')                       # the scope: its window starts at 137
     c.run(25_000_000)
     press(c, '2'); c.run(15_000_000)
     press(c, 'EXIT'); c.run(3_000_000)
     assert c.run(10_000_000, until=lambda: c.rf.freq() == 13700000), c.rf.freq()     # dual watch looks at B too
-    press(c, 'VFO'); assert c.rf.freq() == 14550000, c.rf.freq()   # channel 1
-    press(c, 'UP'); assert c.rf.freq() == 44610000, c.rf.freq()    # over 2, to 12
+    press(c, 'VFO'); assert tuned(c) == 14550000, tuned(c)   # channel 1
+    press(c, 'UP'); assert tuned(c) == 44610000, tuned(c)    # over 2, to 12
     press(c, '2'); press(c, 'MENU')
-    assert c.rf.freq() == 44610000, c.rf.freq()
+    assert tuned(c) == 44610000, tuned(c)
     assert not low, sorted(set(low))[:5]
     ee = eeprom()
     ee[0x1FC0 + 29:0x1FC0 + 33] = struct.pack('<I', 12150000)      # saved by an older image
-    assert boot(ee).rf.freq() >= 13700000
+    assert tuned(boot(ee)) >= 13700000
 
 
 def test_lock_and_bluetooth():
@@ -306,16 +313,16 @@ def test_lock_and_bluetooth():
     assert boot(bytearray(c.ee.mem)).levels()['BT_ON'], 'Bluetooth was not remembered'
     press(c, 'BL'); assert not bt()
     press(c, '#'); shot(c, 'hash')          # short: only says how
-    assert c.rf.freq() == 14550000
-    press(c, 'UP'); f = c.rf.freq(); assert f > 14550000
+    assert tuned(c) == 14550000
+    press(c, 'UP'); f = tuned(c); assert f > 14550000
     longpress(c, '*'); press(c, 'UP')       # * doesn't lock
-    assert c.rf.freq() != f, 'long * locked'
-    f = c.rf.freq()
+    assert tuned(c) != f, 'long * locked'
+    f = tuned(c)
     longpress(c, '#'); shot(c, 'locked')
     for k in ('UP', 'AB', 'BL'): press(c, k)
-    assert c.rf.freq() == f and not bt(), 'not locked'
-    longpress(c, '*'); press(c, 'UP'); assert c.rf.freq() == f, 'long * unlocked'
-    longpress(c, '#'); press(c, 'UP'); assert c.rf.freq() > f, 'still locked'
+    assert tuned(c) == f and not bt(), 'not locked'
+    longpress(c, '*'); press(c, 'UP'); assert tuned(c) == f, 'long * unlocked'
+    longpress(c, '#'); press(c, 'UP'); assert tuned(c) > f, 'still locked'
 
 
 def test_remote_keys():                     # tdh3's numbers are the TD-H3's: 12 UP, 17-18 PTT and PTT-B (refused), 19 the flashlight
@@ -326,14 +333,14 @@ def test_remote_keys():                     # tdh3's numbers are the TD-H3's: 12
         c.uart_in += bytes([0x80 | n]); c.run(600_000)
         c.uart_in += b'\x80'; c.run(2_500_000)
     c.uart_baud = 115_200
-    send(12); assert c.rf.freq() > 14550000, c.rf.freq()
-    f = c.rf.freq()
+    send(12); assert tuned(c) > 14550000, tuned(c)
+    f = tuned(c)
     for n in (17, 18): send(n)
-    assert c.rf.freq() == f and not c.levels()['BT_ON'], 'PTT was taken for A/B or BL'
+    assert tuned(c) == f and not c.levels()['BT_ON'], 'PTT was taken for A/B or BL'
     send(19); assert c.levels()['LAMP'], 'the flashlight did not light'
     # 20 and 21 are this radio's own A/B and BL
     send(21); assert c.levels()['BT_ON'], 'BL did not turn Bluetooth on'
-    send(20); send(12); assert c.rf.freq() > 44600000, c.rf.freq()
+    send(20); send(12); assert tuned(c) > 44600000, tuned(c)
     # a sync is followed by the screen's width, on any screen; the status line ends in the radio's name
     for key in (None, 11):
         if key: send(key)
@@ -392,7 +399,7 @@ def test_scope():
     shot(c, 'scope')
     press(c, 'EXIT')
     c.run(3_000_000)
-    assert c.rf.freq() == 14550000 and awake(c), c.rf.freq()
+    assert tuned(c) == 14550000 and awake(c), tuned(c)
 
 
 def test_pc_link():

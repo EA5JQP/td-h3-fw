@@ -451,7 +451,7 @@ every image links the asm, and `make ASM=0` builds all C instead. The asm saves 
   `#ifdef` block. When the C changes, the hash no longer matches: the asm is **stale**, and the
   ASM=1 build prints `asm stale: <fn>, using C` and compiles the C. A C change never breaks a build or
   blocks a feature; it only loses that function's saving until the asm is redone.
-- No layout is hand-written in the asm: `.include "../build/asm.inc"` brings struct offsets, bitfield
+- No layout is hand-written in the asm: `.include "asm.inc"` brings struct offsets, bitfield
   bits, screen constants (`W`, `P_RED`, `METER_Y`, ...) and hw.h's SFR and SBIT addresses. `asm.inc` is
   generated at build time by `tools/asmcheck.py inc`, which compiles main.c with SDCC plus a line per
   name in its `CONSTS` and `BITS` tables, so the values are SDCC's own. A new name goes in those tables.
@@ -460,6 +460,10 @@ every image links the asm, and `make ASM=0` builds all C instead. The asm saves 
   for `lcd_fillp`, `text1` and `lcd_icon`. It's linked whenever ASM=1.
 - `make asm` builds `build/td-h3-asm.bin` (ASM=1), `make cref` `build/td-h3-c.bin` (all C), side by
   side. `CFUN="a b"` builds those from C even at ASM=1, for bisecting.
+- The TD-H8 links the same files (3.1 KB smaller than its all-C image), assembled with its own constants,
+  `build/h8/asm.inc`. Its screen is 140 wide, so an x in the middle or at the right edge is written
+  `(43 + MID_OFS)` or `(86 + END_OFS)`, the C's `MIDX(43)` and `ENDX(86)`: both 0 on the TD-H3.
+  Prove a change there too: `make h8fw h8cref && python3 ../tools/asmdiff.py --h8`.
 
 **Proving it.** `cd fw && make asm cref && python3 ../tools/asmdiff.py [fn] [-n 3000]` boots both
 images to the main loop, then calls each asm function and its C original with the same random
@@ -489,7 +493,7 @@ else) or redo the asm:
    arguments, pixel loops). Measure: a rewrite stays only if it saves 15% or more of the function.
 2. Put the C behind `#ifdef C_<FN>` ... `#endif` with a prototype above it (callers keep compiling at
    ASM=1); what the asm must name loses `static`.
-3. Write `fw/asm/<fn>.asm`: the `asm-for` header, `.module`, `.include "../build/asm.inc"`, `.globl`s,
+3. Write `fw/asm/<fn>.asm`: the `asm-for` header, `.module`, `.include "asm.inc"`, `.globl`s,
    then the code with the C line it implements in a comment by each block. Add any new constant to
    `CONSTS`/`BITS` in `tools/asmcheck.py`.
 4. `python3 tools/asmcheck.py update <fn>`, add its generator to asmdiff's `CASES`, prove it as above,

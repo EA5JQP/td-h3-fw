@@ -12,7 +12,7 @@
 
 	.module draw_meter
 	.optsdcc -mmcs51 --model-large
-	.include "../build/asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
+	.include "asm.inc"	; layout and constants from the C (tools/asmcheck.py inc)
 
 	.globl _draw_meter
 	.globl _tx
@@ -329,26 +329,26 @@ _draw_meter:
 	mov	r3,dph
 	mov	dptr,#_m_trk
 	lcall	wr2
-; m_text(1, buf + 8); m_text(86, buf);
+; m_text(1, buf + 8); m_text(ENDX(86), buf);
 	mov	r7,#1
 	mov	r5,#8
 	lcall	mtext
-	mov	r7,#86
+	mov	r7,#(86 + END_OFS)
 	mov	r5,#0
 	lcall	mtext
-; if (!tx && open) { rx_text(); m_fill(a, 43, METER_Y); a = 73; }
+; if (!tx && open) { rx_text(); m_fill(a, MIDX(43), METER_Y); a = MIDX(73); }
 	jb	_tx,00310$
 	jnb	_open,00310$
 	lcall	rxtxt
 	mov	r0,sp
 	mov	ar7,@r0			; a
-	mov	r6,#43
+	mov	r6,#(43 + MID_OFS)
 	mov	r5,#METER_Y
 	lcall	mfill
 	mov	r0,sp
-	mov	@r0,#73
+	mov	@r0,#(73 + MID_OFS)
 00310$:
-; m_fill(0, W, METER_Y - 1); m_fill(0, 1, METER_Y); m_fill(a, 86, METER_Y);
+; m_fill(0, W, METER_Y - 1); m_fill(0, 1, METER_Y); m_fill(a, ENDX(86), METER_Y);
 	mov	r7,#0
 	mov	r6,#W
 	mov	r5,#(METER_Y - 1)
@@ -359,7 +359,7 @@ _draw_meter:
 	lcall	mfill
 	mov	r0,sp
 	mov	ar7,@r0			; a
-	mov	r6,#86
+	mov	r6,#(86 + END_OFS)
 	mov	r5,#METER_Y
 	lcall	mfill
 	dec	sp
@@ -385,7 +385,7 @@ stick:	jb	_tx,00309$
 	ljmp	fillr
 00309$:	ret
 
-; rx_text: buf[14-19] = " 0:42" (rx_min, its leading 0 a space; rx_sec), m_sec = rx_sec, m_text(43, buf + 14)
+; rx_text: buf[14-19] = " 0:42" (rx_min, its leading 0 a space; rx_sec), m_sec = rx_sec, m_text(MIDX(43), buf + 14)
 rxtxt:	mov	dptr,#_rx_sec
 	movx	a,@dptr
 	mov	r3,a
@@ -407,7 +407,7 @@ rxtxt:	mov	dptr,#_rx_sec
 	cjne	a,#'0',00701$
 	mov	a,#' '
 	movx	@dptr,a
-00701$:	mov	r7,#43
+00701$:	mov	r7,#(43 + MID_OFS)
 	mov	r5,#14
 	ljmp	mtext
 
@@ -435,11 +435,25 @@ ldu:	mov	dptr,#_dbm
 
 ; bar_x(A): d + (uint8_t)(d * 3) / 5, the bar's x for dBm + 130 (d * 8 / 5). Changes B, R4.
 barx:	mov	r4,a
+	.if W - 128
+	.if W - 140
+	.error 1			; only 128 and 140 wide: d * W / 80 has to be redone
+	.endif
+	add	a,#3			; d * 140 / 80 = 2d - (d + 3) / 4, in 8 bits for d 0-127
+	rr	a
+	rr	a
+	anl	a,#0x3F
+	xch	a,r4
+	add	a,acc
+	clr	c
+	subb	a,r4
+	.else
 	mov	b,#3
 	mul	ab
 	mov	b,#5
 	div	ab
 	add	a,r4
+	.endif
 	ret
 
 ; r3:r2 = the 16 bits at dptr; and back
