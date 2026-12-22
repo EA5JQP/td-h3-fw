@@ -15,9 +15,10 @@ static uint8_t nar, level;
 
 static uint8_t digit, voiced;               // bk_irq: the digit and the voice it last saw
 
+static __bit on_air;                        // transmitting
 static __bit tried;                         // the tone set is a guess (main.c tone_seek), not the channel's
 
-void bk_init(void) { digit = voiced = 0; tried = 0; rf_init(); }
+void bk_init(void) { digit = voiced = 0; tried = on_air = 0; rf_init(); }
 void bk_freq(uint32_t f) __reentrant { freq = f; }
 void bk_mode(uint8_t mode, uint8_t narrow) __reentrant { (void)mode; nar = narrow; }
 void bk_tone(uint16_t t) __reentrant { tone = t == TONE_1050 ? 0 : t; }
@@ -25,11 +26,11 @@ void bk_tone(uint16_t t) __reentrant { tone = t == TONE_1050 ? 0 : t; }
 void bk_squelch(uint8_t l, uint8_t vhf, uint8_t narrow) __reentrant { (void)vhf; nar = narrow; level = l ? l : 1; }
 void bk_tone_try(uint16_t t) __reentrant { rf_tone(t); tried = 1; }
 uint8_t bk_tone_match(void) { return rf_tone_heard(); }
-void bk_rx_on(void) { tried = 0; rf_vox = bk_vox; rf_tune(freq, nar, level, tone); }
+void bk_rx_on(void) { tried = on_air = 0; rf_vox = bk_vox; rf_tune(freq, nar, level, tone); }
 #ifndef NO_TX
 // MIC GAIN 0-9 as REG_41's gain: stock's own menu writes 0-31 there, 15 (the default 5 here) unless set
 static const __code uint8_t mic_tab[10] = {3, 5, 7, 9, 12, 15, 18, 22, 26, 31};
-void bk_tx_on(void) { if (tried) { rf_tone(tone); tried = 0; } rf_mic = mic_tab[mic_gain]; rf_tx(freq, tone); }
+void bk_tx_on(void) { on_air = 1; if (tried) { rf_tone(tone); tried = 0; } rf_mic = mic_tab[mic_gain]; rf_tx(freq, tone); }
 #endif
 void bk_af(uint8_t on) __reentrant { rf_mute(!on); }
 void bk_sleep(void) { rf_sleep(); }
@@ -82,14 +83,17 @@ uint8_t bk_am_gain(int16_t dbm) __reentrant { (void)dbm; return 0; }
 void bk_fscan(uint8_t on) __reentrant { (void)on; }
 uint32_t bk_fscan_result(void) { return 0; }
 
-// ponytail: single beeps on the MCU's own tone pin for the BK4819's composed sounds
-uint8_t bk_chime(const __code note_t *s)
+// The sounds on the MCU's own tone pin, one square wave: the louder of the two voices, its level the pulse's
+// width (sys.c tone_out). Up to half the period the tone itself grows with it, so a struck note fades out.
+static __xdata uint16_t per[2];             // each voice's period in 4 MHz counts
+static void bk_spk(uint8_t on) __reentrant { if (on) AMP_ON = 1; else tone_out(0, 0); }
+static void levels(uint8_t a, uint8_t b) __reentrant
 {
-    if (s == snd_click) BEEP(1500, 15);
-    else if (s == snd_no) BEEP(400, 150);
-    else if (s == snd_ok) BEEP(1800, 80);
-    else { BEEP(1200, 200); if (s == snd_hello) delay_ms(600); }   // main.c's boot waits for this one
-    return 1;
+    uint16_t p = per[0];
+    if (b > a) { a = b; p = per[1]; }
+    tone_out(p, (p >> 8) * a + ((uint16_t)((uint8_t)p * a) >> 8));   // p * a / 256: 127 is half
 }
-void chime_no(void) { bk_chime(snd_no); }
-void chime_ok(void) { bk_chime(snd_ok); }
+#define CHIME_PITCH(v, h) per[v] = 4000000UL / (h)
+#define CHIME_LEVELS(a, b) levels(a, b)
+#define CHIME_ON_AIR on_air
+#include "chime.h"

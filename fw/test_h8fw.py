@@ -11,7 +11,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'tools'))
 from emu_h8 import H8, png  # noqa: E402
-from test_fw import bcd, press, longpress, symbol  # noqa: E402
+from test_fw import bcd, press, longpress, static_at, symbol  # noqa: E402
 
 FW = os.path.join(HERE, 'build', 'td-h8-rx.bin')
 FW_TX = os.path.join(HERE, 'build', 'td-h8.bin')
@@ -89,10 +89,10 @@ def awake(c):                               # the receiver on now, or once the b
     return c.run(10_000_000, until=lambda: c.rf.rx_on)
 
 
-def tuned(c):                               # what the radio is on: dual watch's glance at B's 446.000 is waited out
+def tuned(c, other=44600000):               # what the radio is on: dual watch's glance at the other slot (B's 446.000) is waited out
     for _ in range(100):                    # steady: the two halves of a frequency are written one after the other
         f = c.rf.freq(); c.run(20_000)
-        if f == c.rf.freq() != 44600000: break
+        if f == c.rf.freq() != other: break
     return c.rf.freq()
 
 
@@ -160,7 +160,7 @@ def test_keys_tune():
     press(c, 'DOWN')
     assert tuned(c) == 43350000
     press(c, 'AB')
-    assert c.rf.freq() == 44600000, c.rf.freq()
+    assert tuned(c, 43350000) == 44600000, c.rf.freq()
     shot(c, 'b_side')
 
 
@@ -631,6 +631,43 @@ def test_tone_seek_overs():                 # the first tone, the last, and one 
 def test_tone_seek_dcs():                   # after the CTCSS tones; inverted, by the normal code with the same word
     got, s = hear(boot(), 0x8000 | 0o25, 30_000_000)
     assert got == 0x8000 | 0o25 and s < 25, (got, s)
+
+
+def listen(c, n, fw=FW):                    # [(Hz, volume 0-127 or 0 = silent)] every 5 ms of the next n instructions
+    at = [static_at(fw, k, 'sys') for k in ('high_th', 'high_tl', 'beep_th', 'beep_tl')]
+    out = []
+    for _ in range(n // 4000):
+        c.run(4000)
+        h, l = (65536 - (c.xram[a] << 8 | c.xram[b]) for a, b in (at[:2], at[2:]))
+        on = c.sfr[0x88] & 0x40
+        assert not on or c.levels()['AMP'], 'a sound with the amplifier off'
+        out.append((round(4e6 / (h + l)), round(256 * h / (h + l))) if on else (0, 0))
+    return out
+
+
+def notes(heard):                           # the pitches in order, each with its loudest and its last level
+    out = []
+    for f, v in heard:
+        if not f: continue
+        if not out or abs(out[-1][0] - f) > 12: out.append([f, v, v])
+        else: out[-1][1:] = max(out[-1][1], v), v
+    return out
+
+
+def test_sounds():                          # tones.c's tunes on the MCU's tone pin: the notes, fading; then silence
+    c = boot()
+    longpress(c, '#')                       # locked
+    c.key = '#'
+    ok = listen(c, 3_000_000); c.key = None # unlocked: G5, C6
+    n = notes(ok)
+    assert [abs(a[0] - b) < 8 for a, b in zip(n, (784, 1047))] == [True, True] and len(n) == 2, n
+    assert all(80 <= a[1] <= 101 for a in n) and n[0][2] < 40 and n[1][2] < 5, n     # the second takes over as the first fades
+    assert ok[-1] == (0, 0) and not c.levels()['BEEP'] and not c.levels()['AMP'], ok[-5:]
+    b = Board(open(FW, 'rb').read(), eeprom())
+    hello = notes(listen(b, 12_000_000))
+    f = [x[0] for x in hello]
+    assert abs(f[0] - 2350) < 12 and min(f) < 450 and any(abs(x - 1568) < 12 for x in f) and abs(f[-1] - 2093) < 12, f
+    assert not b.levels()['BEEP']
 
 
 def test_dtmf_heard():                      # each digit once, only while a station is heard

@@ -51,7 +51,7 @@ $(shell echo '$(LINK)' | cmp -s - build/$(OUT).asm || echo '$(LINK)' > build/$(O
 build/asm.inc: $(SRC) fw.h hw.h ../tools/asmcheck.py
 	python3 ../tools/asmcheck.py inc && touch $@
 
-build/$(OUT).bin: $(SRC) $(LINK:%=asm/%.asm) $(if $(LINK),build/asm.inc) fw.h hw.h build/version build/$(OUT).asm Makefile   # Makefile: new flags rebuild everything
+build/$(OUT).bin: $(SRC) $(LINK:%=asm/%.asm) $(if $(LINK),build/asm.inc) fw.h hw.h chime.h build/version build/$(OUT).asm Makefile   # Makefile: new flags rebuild everything
 	@mkdir -p $(O)
 	@printf '%s\n' $(SRC) | xargs -P 0 -I @ $(SDCC) $(CFLAGS) -c @ -o $(O)/   # all at once: one sdcc per file
 	@for f in $(LINK); do $(AS) -plosgffw -Ibuild $(O)/$$f.rel asm/$$f.asm || exit 1; done
@@ -97,7 +97,7 @@ h8cref:
 	$(MAKE) ASM=0 OUT=td-h8-c build/td-h8-c.bin
 build/td-h8-rx.bin build/td-h8-rxtest.bin: H8RX = -DNO_TX
 h8fw: build/td-h8.bin build/td-h8-rx.bin
-build/td-h8.bin build/td-h8-rx.bin build/td-h8-c.bin: build/%.bin: $(H8FW) $(LINK:%=asm/%.asm) $(if $(LINK),build/h8/asm.inc) build/h8-$(OUT).asm fw.h rf.h hw.h boards/td-h8.h build/version Makefile
+build/td-h8.bin build/td-h8-rx.bin build/td-h8-c.bin: build/%.bin: $(H8FW) $(LINK:%=asm/%.asm) $(if $(LINK),build/h8/asm.inc) build/h8-$(OUT).asm fw.h rf.h hw.h chime.h boards/td-h8.h build/version Makefile
 	@mkdir -p build/$*
 	@printf '%s\n' $(H8FW) | xargs -P 4 -I @ $(SDCC) $(H8FWFLAGS) -c @ -o build/$*/
 	@for f in $(LINK); do $(AS) -plosgffw -Ibuild/h8 build/$*/$$f.rel asm/$$f.asm || exit 1; done

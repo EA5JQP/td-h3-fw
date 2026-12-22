@@ -17,11 +17,20 @@ void t0_isr(void) __interrupt(1)
     }
 }
 
+#ifdef BOARD_TD_H8                          // the pulse has its own width: tone_out's volume
+static volatile uint8_t high_th, high_tl;   // the high part; beep_th, beep_tl the low one
+void t1_isr(void) __interrupt(3)
+{
+    if (BEEP) { TH1 = beep_th; TL1 = beep_tl; BEEP = 0; }
+    else { TH1 = high_th; TL1 = high_tl; BEEP = 1; }
+}
+#else
 void t1_isr(void) __interrupt(3)
 {
     TH1 = beep_th; TL1 = beep_tl;
     BEEP = !BEEP;
 }
+#endif
 
 // memcpy and memset for XDATA: no generic pointers or library routines
 void xcpy(__xdata void *d, const __xdata void *s, uint8_t n) __reentrant
@@ -79,13 +88,28 @@ void torch_pwm(uint8_t duty) __reentrant { pwm_duty(0x20, duty); }
 void beep(uint16_t r, uint8_t n) __reentrant   // BEEP (fw.h) works out r and n when it compiles
 {
     beep_th = r >> 8; beep_tl = r;
+#ifdef BOARD_TD_H8
+    high_th = beep_th; high_tl = beep_tl;
+#endif
     AMP_ON = 1;
     EA = 0; beep_left = n; EA = 1;
     TH1 = beep_th; TL1 = beep_tl;
     TCON |= 0x40;                           // TR1
 }
 
-#ifndef BOARD_TD_H8
+#ifdef BOARD_TD_H8
+// A tone until the next call: its period and the pulse in it, in 4 MHz counts; no pulse, silence.
+void tone_out(uint16_t period, uint16_t high) __reentrant
+{
+    uint16_t lo = high - period, hi = -high;    // the reloads, 65536 - counts
+    if (!high) { TCON &= ~0x40; BEEP = 0; return; }
+    EA = 0;
+    beep_left = 0;                          // a beep still sounding ends here
+    beep_th = lo >> 8; beep_tl = lo; high_th = hi >> 8; high_tl = hi;
+    EA = 1;
+    TCON |= 0x40;                           // TR1
+}
+#else
 // Voice chip U4 (stock 0xED16 then 0xDE41): clock P4.2, data P3.6, shared with the RDA5807,
 // whose own clock stays still meanwhile. Start: both low 20 ms, clock high 10 ms. Then the prompt
 // byte MSB first, data set while the clock is low, taken as it rises. Stock adds 0x50 for its

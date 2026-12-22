@@ -22,6 +22,7 @@ void torch_pwm(uint8_t duty) __reentrant;                // flashlight brightnes
 void key_light(uint8_t duty) __reentrant;                // keypad light, 0-200 (PWM2 on P3.2)
 void apc(uint8_t duty) __reentrant;                    // TX PA bias, 0..200
 void beep(uint16_t r, uint8_t n) __reentrant;   // Timer1 reload and 5 ms ticks: use BEEP
+void tone_out(uint16_t period, uint16_t high) __reentrant;   // TD-H8: the sounds' square wave (sys.c)
 #define BEEP(hz, ms) beep(65536UL - 2000000UL / (hz), ((ms) + 4) / 5)   // toggle at 2*hz
 void voice(uint8_t n) __reentrant;                     // voice chip U4: play prompt n
 extern volatile uint8_t beep_left;         // 5 ms units, nonzero while beeping

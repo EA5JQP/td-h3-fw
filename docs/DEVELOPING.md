@@ -388,6 +388,8 @@ What stock H8 does, and this firmware with it (found in the emulator, then heard
   tries 50 CTCSS tones (0.3 s each) and then 104 DCS codes (0.45 s) while the station talks, and goes on at its next
   transmission. Every inverted code is some normal code's word too, so it is shown as that one. Stock's Seek takes
   0.57 and 0.51 s for each. Ours found every tone tried on a radio; shorter times (`TRY_CTC`, `TRY_DCS`) are untried.
+- **Sounds**: `chime.h` plays `tones.c`'s tunes on both radios. Here they go to the MCU's tone pin, P4.6, as one square
+  wave from Timer1 (`tone_out`): every 5 ms the louder of the two voices, its level as the pulse's width. Stock only beeps.
 - **FM radio** is a BK1080 on P2.2/P2.3, its supply switched by the AT1846S (REG_1F, 5EAA on, 5AA9 off). It is tuned by
   REG_02 and 03. The MCU can read it, so seek uses its own RSSI, with the speaker off, on every 0.1 MHz from 87.5 to 108.
 
