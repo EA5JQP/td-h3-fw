@@ -513,8 +513,16 @@ func patch(addr int, blk []byte, es []edit) ([]byte, error) {
 
 // ---- radio ----
 
-// sendBlock writes one block; the caller has checked its area.
+// sendBlock writes one block, addr on the TD-H3's map; the caller has checked its area.
 func sendBlock(p port, addr int, data []byte) error {
+	if onH8(p) {
+		return sendBlockH8(p, addr, data)
+	}
+	return rawSend(p, addr, data)
+}
+
+// rawSend is sendBlock on the radio's own map.
+func rawSend(p port, addr int, data []byte) error {
 	if len(data) != 32 {
 		return fmt.Errorf("block %04X: %d bytes, want 32", addr, len(data))
 	}

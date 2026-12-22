@@ -46,19 +46,25 @@ func tdh3Ident(id []byte) bool {
 	return len(id) == 8 && bytes.HasPrefix(id, []byte("P3118")) && id[5] >= '3' && id[5] <= '5'
 }
 
-// loadImage reads an `eeprom backup` file and returns its EEPROM bytes.
-func loadImage(path string) ([]byte, error) {
+// loadImage reads an `eeprom backup` file and returns its EEPROM bytes, on the TD-H3's map.
+func loadImage(path string) ([]byte, error) { mem, _, err := loadImageOf(path); return mem, err }
+
+// loadImageOf is loadImage that also says whether the file is a TD-H8's.
+func loadImageOf(path string) (mem []byte, h8 bool, err error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(b) != imageSize {
-		return nil, fmt.Errorf("%s is %d bytes, an eeprom backup file is %d: not a TD-H3 backup", path, len(b), imageSize)
+		return nil, false, fmt.Errorf("%s is %d bytes, an eeprom backup file is %d: not a TD-H3 backup", path, len(b), imageSize)
 	}
 	if !tdh3Ident(b[:8]) {
-		return nil, fmt.Errorf("%s starts %q, not a TD-H3 ident (P31183): not a TD-H3 backup", path, b[:8])
+		return nil, false, fmt.Errorf("%s starts %q, not a TD-H3 ident (P31183): not a TD-H3 backup", path, b[:8])
 	}
-	return b[8:], nil
+	if isH8(b[:8]) {
+		return fromH8(b[8:]), true, nil
+	}
+	return b[8:], false, nil
 }
 
 func spansFor(fm bool) []span {

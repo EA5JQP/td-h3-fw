@@ -173,7 +173,7 @@ func restoreLines(mem, src []byte) [][2]string {
 }
 
 func runWholeRestore(portName, file string, ask bool) error {
-	src, err := loadImage(file)
+	src, h8, err := loadImageOf(file)
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,10 @@ func runWholeRestore(portName, file string, ask bool) error {
 		return pcLinkErr(err)
 	}
 	if !tdh3Ident(ident) {
-		return fmt.Errorf("the connected radio says %q, not a TD-H3: nothing written", ident)
+		return fmt.Errorf("the connected radio says %q, not a TD-H3 or TD-H8: nothing written", ident)
+	}
+	if err := sameModel(h8, isH8(ident)); err != nil {
+		return err
 	}
 	lines := restoreLines(mem, src)
 	say("")

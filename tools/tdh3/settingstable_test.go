@@ -225,7 +225,8 @@ func TestSettingsTableMatchesTheFirmware(t *testing.T) {
 	if a := cut(t, src, `#define CALL_ADDR (0x[0-9A-F]+)`); a != "0x1E00" || callAddr != 0x1E00 {
 		t.Errorf("CALL_ADDR is %s", a)
 	}
-	if !strings.Contains(src, "ee_read(0x1830 + (uint8_t)(n << 4), CODES + j, 7)") || dtmfAddr != 0x1830 || dtmfLen != 7 {
+	if !strings.Contains(src, "ee_read(EE_DTMF + (uint8_t)(n << 4), CODES + j, 7)") ||
+		cut(t, fwSource(t, "hw.h"), `#define EE_DTMF +(0x[0-9A-F]+)`) != "0x1830" || dtmfAddr != 0x1830 || dtmfLen != 7 {
 		t.Error("the DTMF codes are no longer 7 bytes at 0x1830 + 16 (n - 1)")
 	}
 }

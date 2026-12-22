@@ -206,6 +206,7 @@ Channel records, the TX power table and the 0x85 magic are where the TD-H3 has t
 
 Both radios give the same clone ident, `P31183`, so it can't tell them apart. The hello can: its sixth byte is `1C` on
 the TD-H8, `5C` on the TD-H3. Keep it so: a TD-H3 image restored to a TD-H8 would scramble its memory.
+`tdh3` tells them apart by it and translates between the maps.
 
 ## Clone protocol (38400 8N1)
 

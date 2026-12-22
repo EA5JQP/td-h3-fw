@@ -172,7 +172,12 @@ void uart_init(void)
 
 // Fsys/16/(65536-reload): 78 gives 38462 (+0.16%), 3 gives 1 Mbaud exactly, 26 gives 115385
 // (+0.16%). PC LINK stays at 38400, the clone protocol's speed (CHIRP, tdh3 eeprom/channels).
+#ifdef BOARD_TD_H8
+// REMOTE at 115200 too: this board's TX line falls too slowly for 1 Mbaud (a radio, 2026-12-22: single 0 bits came in as 1s)
+static const __code uint8_t brt[] = { 0xB2, 0xE6, 0xE6 };
+#else
 static const __code uint8_t brt[] = { 0xB2, 0xFD, 0xE6 };   // BRTDH stays 0xFF
+#endif
 void uart_usb_fast(uint8_t speed) __reentrant
 {
     BRTCON &= 0x7F;

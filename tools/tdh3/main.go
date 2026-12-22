@@ -1,4 +1,4 @@
-// tdh3 talks to a TIDRADIO TD-H3 over its USB-C port.
+// tdh3 talks to a TIDRADIO TD-H3 or TD-H8 over its USB-C port.
 //
 //	tdh3 eeprom backup  -p /dev/ttyUSB1 my-radio.bin
 //	tdh3 backups
@@ -71,7 +71,7 @@ func main() {
 	var port string
 	root := &cobra.Command{
 		Use:   "tdh3",
-		Short: "Back up, program and flash a TIDRADIO TD-H3 over USB-C",
+		Short: "Back up, program and flash a TIDRADIO TD-H3 or TD-H8 over USB-C",
 	}
 	root.PersistentFlags().StringVarP(&port, "port", "p", "", "serial port of the radio, e.g. /dev/ttyUSB1 (found by itself with one radio cable plugged in)")
 
@@ -164,7 +164,7 @@ func main() {
 	var fm, yesCopy bool
 	cp := &cobra.Command{
 		Use:   "copy FROM.bin",
-		Short: "Copy another TD-H3's channel list (its eeprom backup file) onto this radio",
+		Short: "Copy another radio's channel list (its eeprom backup file) onto this radio",
 		Long: "FROM.bin is a `tdh3 eeprom backup` of the radio to copy from. Shows what it will do and\n" +
 			"waits for Enter, saves a backup of this radio to backups/td-h3-DATE-TIME.bin in the\n" +
 			"current folder, then writes only the channel\n" +
@@ -218,11 +218,11 @@ func main() {
 			"needed. Reads only.",
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			mem, err := readMem(port, showFile)
+			mem, h8, err := readMemOf(port, showFile)
 			if err != nil {
 				return err
 			}
-			return showSettings(mem)
+			return showSettings(mem, h8)
 		},
 	}
 	show.Flags().StringVar(&showFile, "file", "", "read this `tdh3 eeprom backup` file instead of the radio")
@@ -386,7 +386,7 @@ func main() {
 	remote.AddCommand(recordCmds(&port)...)
 	remote.AddCommand(scr, &cobra.Command{
 		Use:   "keys KEY...",
-		Short: "Press keys: 0-9 MENU UP DOWN VM * # TORCH, add :long to hold (MENU:long)",
+		Short: "Press keys: 0-9 MENU UP DOWN VM * # TORCH (on a TD-H8 AB and BL too), add :long to hold (MENU:long)",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, err := openRemote(port)
@@ -457,6 +457,9 @@ func main() {
 				defer p.Close()
 				items, err := (&rig{p: p, wait: wait}).settings()
 				for i, s := range items {
+					if s == "" { // one the TD-H8 hides
+						continue
+					}
 					fmt.Printf("%2d  %s\n", i+1, s)
 				}
 				return err

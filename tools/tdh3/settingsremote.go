@@ -155,8 +155,12 @@ func (r *rig) setMenu(s setting, v string) (before, after string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	if _, err := r.home(); err != nil {
+	sc, err := r.home()
+	if err != nil {
 		return "", "", err
+	}
+	if hides(sc.wide, s.num) {
+		return "", "", notOnH8(s)
 	}
 	defer func() { // home whatever happened: V/M leaves a change as it stands, or a CALL ID unsaved
 		if _, herr := r.home(); err == nil {
@@ -164,7 +168,7 @@ func (r *rig) setMenu(s setting, v string) (before, after string, err error) {
 		}
 	}()
 	open := func(sc *screen) bool { return menuItem(sc) > 0 && litRow(sc) != "" } // as settings() checks
-	sc, err := r.key("MENU", open)
+	sc, err = r.key("MENU", open)
 	if err == nil {
 		sc, err = r.sure(sc, open)
 	}
@@ -260,11 +264,11 @@ func (r *rig) setMenu(s setting, v string) (before, after string, err error) {
 // typeCall types the CALL ID on its screen (fw/main.c name_screen): UP/DOWN change the letter over
 // the cursor, # moves it right, MENU saves. The name is 2x at (16, 50), the cursor a bar at y 68.
 func (r *rig) typeCall(s setting, call string) (string, error) {
-	name := func(sc *screen) string { t, _ := sc.at(50, 16); return (t + "        ")[:8] }
+	name := func(sc *screen) string { t, _ := sc.at(50, sc.midx(16)); return (t + "        ")[:8] }
 	cursor := func(sc *screen) int {
-		bg := sc.px[68][27] // between the first and second marks: never the cursor
+		bg := sc.px[68][sc.midx(27)] // between the first and second marks: never the cursor
 		for i := range 8 {
-			if sc.px[68][16+12*i] != bg {
+			if sc.px[68][sc.midx(16)+12*i] != bg {
 				return i
 			}
 		}

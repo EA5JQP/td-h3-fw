@@ -198,6 +198,7 @@ func flashImage(port, path string, img []byte, ask, force bool) error {
 	if err := check(img); err != nil {
 		return fmt.Errorf("refusing %s: %w", path, err)
 	}
+	setFlashKey(img)
 	ver, kind := imageVersion(path, img), "full (transmit)"
 	if strings.Contains(filepath.Base(path), "-rx") {
 		kind = "receive-only"
@@ -205,6 +206,9 @@ func flashImage(port, path string, img []byte, ask, force bool) error {
 	// "0.54.2-1": commits after the tag; "+": uncommitted changes; "dev": no tag at all. "?" is stock's.
 	if ver != "?" && !release.MatchString(ver) && !force {
 		return fmt.Errorf("refusing v%s: not a release (--force flashes a test build)", ver)
+	}
+	if h8Image(img) {
+		ver += " TD-H8" // as its status line says it
 	}
 	var many manyCables
 	if port == "" { // tdh3 firmware flash IMAGE without -p too: one radio cable plugged in, use it
@@ -243,17 +247,20 @@ func flashImage(port, path string, img []byte, ask, force bool) error {
 	default:
 		sp := spin("looking for the radio: switch it on")
 		before, inFlash = findRadio(port, 0, func() {
-			sp.set("no answer yet: switch the radio on (MENU, REMOTE on shows its version), or hold PTT and switch it on to flash")
+			sp.set("no answer yet: switch the radio on (MENU, REMOTE on shows its version), or hold " + flashKey + " and switch it on to flash")
 		})
 		sp.stop()
 	}
 	show(stIdle, caption(ambS, "open firmware flasher"))
+	if err := boardFits(before, img); err != nil {
+		return err
+	}
 	was := "unknown"
 	switch {
 	case inFlash:
 		okLine("radio found, in flash mode")
 	case before == "":
-		say(noteS.Render("[--]") + " radio not answering (off, or REMOTE off): you'll switch it on holding PTT next")
+		say(noteS.Render("[--]") + " radio not answering (off, or REMOTE off): you'll switch it on holding " + flashKey + " next")
 	default:
 		was = before
 		if before[0] >= '0' && before[0] <= '9' {

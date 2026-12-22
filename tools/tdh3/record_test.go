@@ -34,7 +34,7 @@ func TestReplayRecording(t *testing.T) {
 		t.Fatal(len(cs), err)
 	}
 	var shots []shot
-	sc := replay(cs, func(t time.Duration, sc *screen) { shots = append(shots, shot{t, sc.px}) })
+	sc := replay(cs, func(t time.Duration, sc *screen) { shots = append(shots, shot{t, sc.px, sc.wide}) })
 	if got := sc.Text(); !strings.Contains(got, " 14   0  146.520  (x3)") || !strings.Contains(got, "FREQ 1") {
 		t.Fatalf("text:\n%s", got)
 	}

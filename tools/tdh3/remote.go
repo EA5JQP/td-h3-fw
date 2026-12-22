@@ -26,6 +26,7 @@ var keyCodes = map[string]byte{
 	"0": 1, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6, "6": 7, "7": 8, "8": 9, "9": 10,
 	"MENU": 11, "UP": 12, "DOWN": 13, "VM": 14, "EXIT": 14, "*": 15, "STAR": 15, "#": 16, "HASH": 16,
 	"SIDE2": 19, "TORCH": 19,
+	"AB": 20, "BL": 21, // the TD-H8's own keys: a TD-H3 takes them for none
 }
 
 var sync = []byte{'S', 0xA5, 0x5A}
@@ -36,9 +37,23 @@ type text struct {
 	inv         bool // the background brighter than the text; lit (sc.lit) is the minority way round
 }
 
+// maxW is the wider radio's screen, the TD-H8's (fw/boards/td-h8.h W): the panel less its blank margins.
+const maxW = 140
+
+// width is the screen's columns; midx is where a TD-H3 column near the middle is (fw.h MIDX).
+func (sc *screen) width() int {
+	if sc.wide {
+		return maxW
+	}
+	return 128
+}
+
+func (sc *screen) midx(x int) int { return x + (sc.width()-128)/2 }
+
 // screen is what the radio's panel shows, rebuilt from the mirrored draws.
 type screen struct {
-	px    [128][128]uint16
+	px    [128][maxW]uint16
+	wide  bool // a TD-H8's: 140 columns, not 128
 	texts []text
 	query string // last status line ('q' record)
 	end   bool   // the radio sent 'E': the redraw is complete
@@ -60,8 +75,9 @@ func (sc *screen) drop(x, y, w, h int) {
 }
 
 func (sc *screen) fill(x, y, w, h int, c uint16) {
+	sc.wide = sc.wide || x+w > 128 // the TD-H8 sends a fill as wide as its screen, 0 high, after each sync
 	for j := y; j < min(y+h, 128); j++ {
-		for i := x; i < min(x+w, 128); i++ {
+		for i := x; i < min(x+w, sc.width()); i++ {
 			sc.px[j][i] = c
 		}
 	}
@@ -71,7 +87,7 @@ func (sc *screen) fill(x, y, w, h int, c uint16) {
 // draw follows lcd_text: 6x8 cells at scale, stops before a cell would cross the right edge.
 func (sc *screen) draw(x, y, scale int, s string, fg, bg uint16) {
 	cw, n := 6*scale, 0
-	for ; n < len(s) && x+(n+1)*cw <= 128; n++ {
+	for ; n < len(s) && x+(n+1)*cw <= sc.width(); n++ {
 		ch := s[n]
 		if ch < 0x20 || ch > 0x80 {
 			ch = '?'
@@ -184,9 +200,9 @@ func (sc *screen) Text() string {
 // PNG renders the panel 4x, red and blue swapped back (the panel is BGR).
 func (sc *screen) PNG(w io.Writer) error {
 	const k = 4
-	img := image.NewRGBA(image.Rect(0, 0, 128*k, 128*k))
+	img := image.NewRGBA(image.Rect(0, 0, sc.width()*k, 128*k))
 	for y := range 128 {
-		for x := range 128 {
+		for x := range sc.width() {
 			for i := range k * k {
 				img.Set(x*k+i%k, y*k+i/k, rgb(sc.px[y][x]))
 			}
@@ -200,7 +216,7 @@ func rgb(v uint16) color.RGBA {
 	return color.RGBA{uint8(v & 31 << 3), uint8(v >> 5 & 63 << 2), uint8(v >> 11 << 3), 255}
 }
 
-// remoteBauds are REMOTE's speeds, newest first: 1 Mbaud, then 115200 and 38400 for older td-h3-fw.
+// remoteBauds are REMOTE's speeds, newest first: 1 Mbaud, then 115200 (the TD-H8, and older td-h3-fw) and 38400 (older still).
 var remoteBauds = []int{1000000, 115200, 38400}
 
 // keyHold and keyGap time a press. Older td-h3-fw keeps one byte and loses one sent while it's
@@ -226,7 +242,11 @@ func probeRemote(name string, d time.Duration) (serial.Port, bool, error) {
 			return nil, false, err
 		}
 		p.Write([]byte("S"))
-		if readUntil(p, sync, d) {
+		more := time.Duration(0)
+		if baud == 115200 {
+			more = 4 * time.Second // a TD-H8 answers after the redraws it is busy with
+		}
+		if readUntil(p, sync, d, more) {
 			if baud == remoteBauds[0] {
 				keyHold, keyGap = 40*time.Millisecond, 60*time.Millisecond
 			}
@@ -237,10 +257,17 @@ func probeRemote(name string, d time.Duration) (serial.Port, bool, error) {
 	return nil, false, nil
 }
 
-// readUntil reads until pat has come in, or d has passed: false then.
-func readUntil(p port, pat []byte, d time.Duration) bool {
+// readUntil reads until pat has come in, or d has passed with nothing coming in, more at the most: false then.
+func readUntil(p port, pat []byte, d, more time.Duration) bool {
 	var got []byte
-	for end := time.Now().Add(d); time.Now().Before(end); {
+	n, last := 0, time.Now()
+	for end := last.Add(max(d, more)); time.Now().Before(end) && time.Since(last) < d; {
+		if len(got) > n {
+			n = len(got)
+			if more > 0 {
+				last = time.Now()
+			}
+		}
 		if got = append(got, readN(p, 1<<16, 20*time.Millisecond)...); bytes.Contains(got, pat) {
 			return true
 		}
@@ -250,12 +277,12 @@ func readUntil(p port, pat []byte, d time.Duration) bool {
 
 // look asks for a redraw (and a status line) and rebuilds the screen from what comes back.
 func look(p port, wait time.Duration) (*screen, error) {
-	sc, _, err := lookRest(p, wait)
+	sc, _, err := lookRest(p, wait, false)
 	return sc, err
 }
 
-// lookRest is look, and also returns the start of a record still coming in after the screen.
-func lookRest(p port, wait time.Duration) (*screen, []byte, error) {
+// lookRest is look, and also returns the start of a record still coming in after the screen. wide: it's known to be a TD-H8.
+func lookRest(p port, wait time.Duration, wide bool) (*screen, []byte, error) {
 	readN(p, 1<<16, 100*time.Millisecond) // drop whatever was mid-flight
 	p.Write([]byte("S"))
 	// Older firmware holds one byte and reads it when its loop gets round to it: a byte sent before it
@@ -265,8 +292,15 @@ func lookRest(p port, wait time.Duration) (*screen, []byte, error) {
 	// 'E', and the screens without one (FM, scope) neither, so `wait` stays the upper limit.
 	var got []byte
 	var tQ time.Time
-	resent, sc := false, &screen{} // one screen (32 KB of pixels), rebuilt each pass
-	for end := time.Now().Add(wait); time.Now().Before(end); {
+	resent, sc := false, &screen{wide: wide} // one screen (32 KB of pixels), rebuilt each pass
+	start := time.Now()
+	limit := func() time.Duration {
+		if wide = wide || sc.wide; wide || len(got) > 0 && !bytes.Contains(got, sync) {
+			return 2 * wait // the TD-H8 takes about a second to draw a screen, and may be drawing the last one still
+		}
+		return wait
+	}
+	for time.Since(start) < limit() {
 		got = append(got, readN(p, 1<<16, 50*time.Millisecond)...)
 		i := bytes.Index(got, sync)
 		if i < 0 {
@@ -302,7 +336,7 @@ func press(p port, keys []string) error {
 		name, long := strings.CutSuffix(strings.ToUpper(k), ":LONG")
 		code, ok := keyCodes[name]
 		if !ok {
-			return fmt.Errorf("unknown key %q (0-9 MENU UP DOWN VM * # TORCH; PTT is never sent)", k)
+			return fmt.Errorf("unknown key %q (0-9 MENU UP DOWN VM * # TORCH, on a TD-H8 AB BL; PTT is never sent)", k)
 		}
 		hold := keyHold
 		if long {
@@ -326,7 +360,7 @@ func press(p port, keys []string) error {
 // status turns "146.520 -112 O S 7400" (and from 0.20 the version after it) into words.
 func status(q string) string {
 	f := strings.Fields(q)
-	if len(f) != 5 && len(f) != 6 {
+	if len(f) < 5 || len(f) > 7 {
 		return q
 	}
 	sq, spk := "closed", "off"
@@ -339,8 +373,8 @@ func status(q string) string {
 	var mv int
 	fmt.Sscan(f[4], &mv)
 	s := fmt.Sprintf("%s MHz  %s dBm  squelch %s  speaker %s  battery %d.%02d V", f[0], f[1], sq, spk, mv/1000, mv%1000/10)
-	if len(f) == 6 {
-		s += "  firmware " + f[5]
+	if len(f) > 5 {
+		s += "  firmware " + strings.Join(f[5:], " ")
 	}
 	return s
 }
@@ -381,7 +415,7 @@ type rig struct {
 }
 
 func (r *rig) look() (sc *screen, err error) {
-	sc, r.rest, err = lookRest(r.p, r.wait)
+	sc, r.rest, err = lookRest(r.p, r.wait, r.sc != nil && r.sc.wide)
 	r.sc = sc
 	return sc, err
 }
@@ -390,8 +424,12 @@ func (r *rig) look() (sc *screen, err error) {
 // quiet for 60 ms; a screen that never goes quiet (the S-meter redraws every 100 ms, the scope)
 // is kept up to date regardless, so 600 ms caps it.
 func (r *rig) settle(ok func(*screen) bool) (*screen, error) {
-	for end := time.Now().Add(600 * time.Millisecond); time.Now().Before(end); {
-		b := readN(r.p, 1<<16, 60*time.Millisecond)
+	quiet, limit := 60*time.Millisecond, 600*time.Millisecond
+	if r.sc.wide { // the TD-H8 draws slower, and clears its screen in one go
+		quiet, limit = 400*time.Millisecond, 2*time.Second
+	}
+	for end := time.Now().Add(limit); time.Now().Before(end); {
+		b := readUntilQuiet(r.p, quiet)
 		if len(b) == 0 {
 			break
 		}
@@ -406,6 +444,14 @@ func (r *rig) settle(ok func(*screen) bool) (*screen, error) {
 		}
 	}
 	return r.sc, nil
+}
+
+// readUntilQuiet is what comes in at once, or b empty after d of nothing.
+func readUntilQuiet(p port, d time.Duration) (b []byte) {
+	for end := time.Now().Add(d); len(b) == 0 && time.Now().Before(end); {
+		b = readN(p, 1<<16, min(d, 60*time.Millisecond))
+	}
+	return
 }
 
 // key presses k and settles on ok, the check the caller makes next.
@@ -458,8 +504,8 @@ func (sc *screen) at(y, x int) (string, bool) {
 var slotY = map[string]int{"A": 14, "B": 73}
 
 func isHome(sc *screen) bool {
-	a, _ := sc.at(23, 32)
-	b, _ := sc.at(82, 32)
+	a, _ := sc.at(23, sc.midx(32))
+	b, _ := sc.at(82, sc.midx(32))
 	return a != "" && b != ""
 }
 
@@ -489,7 +535,7 @@ func (sc *screen) label(y int) string {
 		return s
 	}
 	for _, t := range sc.texts {
-		if t.y == y && t.scale == 1 && t.x+6*len(t.s) == 128 {
+		if t.y == y && t.scale == 1 && t.x+6*len(t.s) == sc.width() {
 			return strings.TrimRight(t.s, " ")
 		}
 	}
@@ -497,7 +543,7 @@ func (sc *screen) label(y int) string {
 }
 
 func (sc *screen) freq() string {
-	s, _ := sc.at(slotY[slotOf(sc)]+9, 32)
+	s, _ := sc.at(slotY[slotOf(sc)]+9, sc.midx(32))
 	return strings.ReplaceAll(s, " ", "")
 }
 
@@ -606,7 +652,7 @@ func (r *rig) slot(which string) (*screen, error) {
 	sc, err := r.home()
 	if err == nil && slotOf(sc) != which {
 		is := func(sc *screen) bool { return slotOf(sc) == which }
-		if sc, err = r.key("#", is); err == nil {
+		if sc, err = r.key(map[bool]string{false: "#", true: "AB"}[sc.wide], is); err == nil {
 			sc, err = r.sure(sc, is)
 		}
 	}
@@ -634,6 +680,14 @@ func (r *rig) settings() ([]string, error) {
 	}
 	defer r.home()
 	var items []string
+	missing := func() int { // the first item not seen yet, but for those this radio hides
+		for i, s := range items {
+			if s == "" && !hides(sc.wide, i+1) {
+				return i + 1
+			}
+		}
+		return 0
+	}
 	for moved := 0; ; {
 		t, _ := sc.at(0, 0)
 		f := strings.Fields(t)
@@ -663,11 +717,15 @@ func (r *rig) settings() ([]string, error) {
 			return nil, fmt.Errorf("no lit menu row on the screen")
 		}
 		for i, s := range rows {
-			if j := m - 1 + i - cur; j >= 0 && j < n {
+			j := m - 1 + i - cur
+			if sc.wide { // the next row isn't the next number where items are hidden
+				j = itemNumber(s) - 1
+			}
+			if j >= 0 && j < n {
 				items[j] = s
 			}
 		}
-		if !slices.Contains(items, "") {
+		if missing() == 0 {
 			break
 		}
 		if moved > 2*n {
@@ -685,10 +743,8 @@ func (r *rig) settings() ([]string, error) {
 			return nil, err
 		}
 	}
-	for i, s := range items {
-		if s == "" {
-			return nil, fmt.Errorf("menu item %d was never on the screen (a key got lost): run it again", i+1)
-		}
+	if n := missing(); n > 0 {
+		return nil, fmt.Errorf("menu item %d was never on the screen (a key got lost): run it again", n)
 	}
 	return items, nil
 }

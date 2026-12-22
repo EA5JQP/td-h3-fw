@@ -40,7 +40,7 @@ func resetPlan(channels bool) map[int][]edit {
 // stillInPCLink sends one hello after the session's E: td-h3-fw that restarted doesn't answer it,
 // older firmware still in PC LINK does.
 func stillInPCLink(p port) bool {
-	p.Write(magic)
+	p.Write(helloFor(p))
 	return bytes.Equal(readN(p, 8, time.Second), []byte{6})
 }
 

@@ -43,7 +43,7 @@ func restorePlan(mem []byte) (map[int][]edit, error) {
 }
 
 func runRestore(portName, file string, ask bool) error {
-	mem, err := loadImage(file)
+	mem, h8, err := loadImageOf(file)
 	if err != nil {
 		return err
 	}
@@ -83,6 +83,9 @@ func runRestore(portName, file string, ask bool) error {
 		return err
 	}
 	okLine("backup saved: " + path)
+	if err := sameModel(h8, onH8(p)); err != nil {
+		return err
+	}
 	n, err := importBlocks(p, es, restoreWritable, func(m string, kv ...any) { logger.Debug(m, kv...) })
 	if err != nil {
 		return fmt.Errorf("stopped part-way; the radio's old memory is in %s: %w", path, pcLinkErr(err))

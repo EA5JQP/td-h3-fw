@@ -34,7 +34,7 @@ Screens are laid out for the panel's exact 128 x 128 pixels, with no rows or col
 - The TD-H8's panel is 160 wide and as tall, with `MARGIN` (10) blank columns at each side, which its case
   hides from an angle: its screens are `W` = 140 wide. A position in the middle of a screen is written `MIDX(x)` and one
   at its right edge `ENDX(x)`, `x` being the TD-H3's; a full line is `COLS` characters (21, there 23). On the
-  TD-H3 they are the plain numbers, so its code doesn't change. `tdh3`'s screen view shows the first 128 columns only.
+  TD-H3 they are the plain numbers, so its code doesn't change.
 - The boot screen is the exception: `tools/tdh3` redraws the same pixels, so it moves only with the
   flasher.
 
@@ -391,15 +391,23 @@ Nothing under 137 MHz (`RX_MIN`) is tuned: the AT1846S has no AM, so the air ban
 are stepped over. The upper end is still the TD-H3's, wider than the chip's bands.
 
 Keys that differ from the TD-H3's: A/B has its own key; holding `#` locks and unlocks, as stock does (a short press
-says so), and long `*` does nothing; `BL` turns Bluetooth on and off, as the menu does. `tdh3 remote` still sends
-the TD-H3's key numbers, which `remote.c` translates, so it can't press A/B or `BL`.
+says so), and long `*` does nothing; `BL` turns Bluetooth on and off, as the menu does. `tdh3 remote` sends
+the TD-H3's key numbers, which `remote.c` translates; 20 is A/B and 21 `BL`.
 
-`tdh3`'s channel, settings and restore commands know the TD-H3's EEPROM map only. The TD-H8 answers another hello
-(HARDWARE.md, EEPROM), so they can't reach it. `tdh3 firmware flash FILE` doesn't use that; `tdh3 update` would
-install the TD-H3's firmware.
+**`tdh3` works on both radios** (`tools/tdh3/h8.go`). It says the TD-H3's hello, then the TD-H8's (HARDWARE.md, EEPROM);
+the one answered, twice, is the radio's. All its commands work on the TD-H3's map: a TD-H8's memory is put in that order as
+it is read, and each byte goes back to the TD-H8's own address as it is written. A TD-H8's backup file is in the radio's own
+order, its name starts with `td-h8-` and its ident ends in `H8`, which is `tdh3`'s mark, not the radio's answer. The whole
+restore and the settings restore refuse a file from the other radio; `tdh3 channels copy` takes either. After a REMOTE sync
+the TD-H8 sends a fill as wide as its screen and 0 high, so `tdh3` knows the width, and its status line ends in `TD-H8`.
+REMOTE runs at 115200 there, not 1 Mbaud: on a radio its TX line fell too slowly, and 0 bits came in as 1s.
+A mirrored redraw takes about a second there, so `tdh3` waits longer for it.
 
-To flash a TD-H8, switch it on holding the **flashlight key**, not PTT as `tdh3` says (nicsure's TDH3Flash gives the
-same key). PTT is on the line the radio receives on over USB-C (P1.1): with PTT held, `tdh3` stopped with
+`tdh3 firmware flash FILE` tells the TD-H8's image by its boot screen's name. `tdh3 update` and `tdh3 flash` have the TD-H3's
+firmware only: they refuse a radio whose status line says TD-H8, but a radio with REMOTE off can't say so.
+
+To flash a TD-H8, switch it on holding the **flashlight key**, not PTT (nicsure's TDH3Flash gives the
+same key). Armed over REMOTE (`B`) it is that key too that restarts into the loader, and PTT does nothing meanwhile. PTT is on the line the radio receives on over USB-C (P1.1): with PTT held, `tdh3` stops with
 "unexpected 0x00 during handshake".
 
 ## SDCC traps

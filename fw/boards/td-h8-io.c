@@ -69,7 +69,10 @@ uint8_t key_scan(void)
     c = ptt_down();
     if (!c && k != K_SIDE1) ptt_ok = 1;
     else if (!ptt_ok) return K_NONE;        // still held from power-on
-    if (c && loader_armed) remote_loader();
+    if (loader_armed) {                     // this radio's loader looks at the flashlight key, not PTT
+        if (k == K_SIDE2) remote_loader();
+        k = c = 0;                          // and no PTT may key up meanwhile
+    }
     ptt_key = !c ? K_NONE : both & 4 ? K_SK2 : k;              // with PTT only: side key 1 (slot B) hides the keys on its two rows
     return c ? K_PTT : k;
 }

@@ -94,7 +94,8 @@ void remote_poll(void) __reentrant          // from key_scan, so every screen he
         else if (c & 0x80) {
             c &= 0x7F;
 #ifdef BOARD_TD_H8
-            if (c > K_HASH) c += K_PTT - K_HASH - 1;   // tdh3 numbers the keys as on the TD-H3: PTT is next after #
+            // tdh3 numbers the keys as on the TD-H3, PTT next after #; 20 and 21, which are none there, are A/B and BL
+            if (c > K_HASH) c = c < 20 ? c + (K_PTT - K_HASH - 1) : c - (20 - K_AB);
 #endif
             if (!(c && c == rprev && !rkey)) rkey = c >= K_PTT && c != K_SIDE2 ? K_NONE : c;
             rprev = c;
@@ -106,7 +107,11 @@ void remote_poll(void) __reentrant          // from key_scan, so every screen he
             delay_ms(1);                    // the last stop bit out before the speed changes
             uart_usb_fast(USB_LOADER);
         }
-        else if (c == 'S') { sync: rprev = 0; put('S'); put(0xA5); put(0x5A); remote_req |= REQ_REDRAW; }
+        else if (c == 'S') { sync: rprev = 0; put('S'); put(0xA5); put(0x5A); remote_req |= REQ_REDRAW;
+#ifdef BOARD_TD_H8
+            remote_fill(0, 0, W, 0, 0);     // nothing to draw: it tells tdh3 the screen's width, whatever screen follows
+#endif
+        }
         else if (c == 'Q') remote_req |= REQ_STATUS;
     }
 }

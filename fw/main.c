@@ -2476,7 +2476,11 @@ static void remote_status(void)
     cat(buf + 15, AMP_ON ? "S " : "- ");
     u2s(buf + 17, batt_cal(), 4);
     buf[21] = ' ';
+#ifdef BOARD_TD_H8
+    cat(buf + 22, VERSION " " BOARD_NAME);  // the flasher reads it, and which radio this is
+#else
     cat(buf + 22, VERSION);                 // the flasher reads it before and after a flash
+#endif
     remote_puts(buf);
 }
 

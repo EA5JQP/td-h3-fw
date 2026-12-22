@@ -39,12 +39,15 @@ func sum8(b []byte) (s byte) {
 
 var magic = []byte("PVOJH\x5c\x14")
 
-var errNoHello = errors.New("no answer to the TD-H3 hello: radio off, wrong port, or other firmware")
+var errNoHello = errors.New("no answer to the TD-H3's hello or the TD-H8's: radio off, wrong port, or other firmware")
 
 // handshake starts a clone session: hello (retried), ident, accept. It returns the radio's ident.
 func handshake(p port) (ident []byte, err error) {
-	ok := false
-	for range 20 { // td-h3-fw drops the first hello while it switches to PC LINK
+	r, ok := p.(*radioPort)
+	if ok {
+		ok = r.whichRadio()
+	}
+	for n := 0; r == nil && n < 20; n++ { // td-h3-fw drops the first hello while it switches to PC LINK
 		p.Write(magic)
 		if bytes.Equal(readN(p, 1, 300*time.Millisecond), []byte{6}) {
 			ok = true
@@ -61,11 +64,22 @@ func handshake(p port) (ident []byte, err error) {
 	if a := readN(p, 1, time.Second); !bytes.Equal(a, []byte{6}) {
 		return nil, fmt.Errorf("radio refused clone (% x)", a)
 	}
+	if onH8(p) && len(ident) == 8 {
+		copy(ident[6:], "H8") // the radio's own answer is the TD-H3's
+	}
 	return ident, nil
 }
 
-// readBlock reads the 32 bytes at addr (32-byte aligned).
+// readBlock reads the 32 bytes at addr (32-byte aligned), on the TD-H3's map whichever radio it is.
 func readBlock(p port, addr int) ([]byte, error) {
+	if onH8(p) {
+		return readBlockH8(p, addr)
+	}
+	return rawRead(p, addr)
+}
+
+// rawRead is readBlock on the radio's own map.
+func rawRead(p port, addr int) ([]byte, error) {
 	cmd := []byte{'R', byte(addr >> 8), byte(addr), 0x20}
 	p.Write(cmd)
 	r := readN(p, 37, 2*time.Second)
@@ -92,12 +106,15 @@ func backup(p port, onBlock func(int)) (ident, mem []byte, err error) {
 // readAll reads all 8 KB inside a clone session that has already started.
 func readAll(p port, onBlock func(int)) (mem []byte, err error) {
 	for addr := 0; addr < 0x2000; addr += 0x20 {
-		data, err := readBlock(p, addr)
+		data, err := rawRead(p, addr)
 		if err != nil {
 			return nil, err
 		}
 		mem = append(mem, data...)
 		onBlock(addr / 0x20)
+	}
+	if onH8(p) {
+		mem = fromH8(mem)
 	}
 	return mem, nil
 }
@@ -204,7 +221,7 @@ again:
 				break
 			}
 			if i > 0 {
-				return fmt.Errorf("block %d: no ack (% x); power-cycle with PTT held and flash again", i, junk)
+				return fmt.Errorf("block %d: no ack (% x); power-cycle with %s held and flash again", i, junk, flashKey)
 			}
 			if try < block0Tries {
 				continue

@@ -186,7 +186,7 @@ func TestBackupsListsDateFirmwareAndChannels(t *testing.T) {
 		got = append(got, strings.Join([]string{b.name, b.when, b.firmware, b.channels}, "|"))
 	}
 	want := []string{
-		"notes.txt|2025-01-02 03:04:05|not a TD-H3 backup|-",
+		"notes.txt|2025-01-02 03:04:05|not a TD-H3 or TD-H8 backup|-",
 		"td-h3-20261101-090000.bin|2026-11-01 09:00:00|-|0",
 		"td-h3-20261114-153012-2.bin|2026-11-14 15:30:12|td-h3-fw|2",
 	}

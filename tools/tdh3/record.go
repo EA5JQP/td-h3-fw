@@ -96,8 +96,9 @@ func record(ctx context.Context, p port, w io.Writer) (time.Duration, int, error
 }
 
 type shot struct {
-	t  time.Duration
-	px [128][128]uint16
+	t    time.Duration
+	px   [128][maxW]uint16
+	wide bool
 }
 
 // replay runs the chunks through one screen and calls show after every chunk that changed it.
@@ -150,12 +151,15 @@ func toGIF(frames []shot, end time.Duration) *gif.GIF {
 	if len(seen) > 256 {
 		pal = palette.Plan9
 	}
-	g := &gif.GIF{}
+	g, width := &gif.GIF{}, 128
+	if len(frames) > 0 && frames[len(frames)-1].wide {
+		width = maxW
+	}
 	for i, f := range frames {
-		img := image.NewPaletted(image.Rect(0, 0, 128*k, 128*k), pal)
+		img := image.NewPaletted(image.Rect(0, 0, width*k, 128*k), pal)
 		idx := map[uint16]uint8{}
 		for y := range 128 {
-			for x := range 128 {
+			for x := range width {
 				v := f.px[y][x]
 				c, ok := idx[v]
 				if !ok {
@@ -228,7 +232,7 @@ func recordCmds(port *string) []*cobra.Command {
 			start := time.Now()
 			sc := replay(cs, func(t time.Duration, sc *screen) {
 				if out != "" {
-					frames = append(frames, shot{t, sc.px})
+					frames = append(frames, shot{t, sc.px, sc.wide})
 				}
 				if !fast {
 					time.Sleep(time.Until(start.Add(t)))

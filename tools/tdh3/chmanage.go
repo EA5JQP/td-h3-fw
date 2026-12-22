@@ -367,24 +367,29 @@ func (e hintErr) Unwrap() error { return e.err }
 
 // readMem is the EEPROM from a backup file, or from the radio in PC LINK.
 func readMem(portName, file string) ([]byte, error) {
+	mem, _, err := readMemOf(portName, file)
+	return mem, err
+}
+
+// readMemOf is readMem that also says whether it's a TD-H8's.
+func readMemOf(portName, file string) (mem []byte, h8 bool, err error) {
 	if file != "" {
-		return loadImage(file)
+		return loadImageOf(file)
 	}
-	var err error
 	if portName == "" {
 		if portName, err = findPort(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	p, err := openClone(portName)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer p.Close()
 	sp := spin("reading the radio")
 	defer sp.stop()
-	_, mem, err := backup(p, func(int) {})
-	return mem, pcLinkErr(err)
+	_, mem, err = backup(p, func(int) {})
+	return mem, onH8(p), pcLinkErr(err)
 }
 
 func selected(mem []byte, slots string) ([]channel, error) {

@@ -324,12 +324,37 @@ def test_remote_keys():                     # tdh3's numbers are the TD-H3's: 12
     def send(n):
         c.uart_in += bytes([0x80 | n]); c.run(600_000)
         c.uart_in += b'\x80'; c.run(2_500_000)
-    c.uart_baud = 1_000_000
+    c.uart_baud = 115_200
     send(12); assert c.rf.freq() > 14550000, c.rf.freq()
     f = c.rf.freq()
     for n in (17, 18): send(n)
     assert c.rf.freq() == f and not c.levels()['BT_ON'], 'PTT was taken for A/B or BL'
     send(19); assert c.levels()['LAMP'], 'the flashlight did not light'
+    # 20 and 21 are this radio's own A/B and BL
+    send(21); assert c.levels()['BT_ON'], 'BL did not turn Bluetooth on'
+    send(20); send(12); assert c.rf.freq() > 44600000, c.rf.freq()
+    # a sync is followed by the screen's width, on any screen; the status line ends in the radio's name
+    for key in (None, 11):
+        if key: send(key)
+        del c.uart_out[:]; c.uart_in += b'S'; c.run(1_500_000)
+        i = c.uart_out.index(b'S\xa5\x5a')
+        assert c.uart_out[i + 3:i + 10] == b'f\0\0\x8c\0\0\0', bytes(c.uart_out[i:i + 12])
+    send(14); del c.uart_out[:]; c.uart_in += b'Q'; c.run(1_500_000)
+    assert b' TD-H8\n' in c.uart_out, bytes(c.uart_out)
+
+
+def test_tx_flash_restart():                # 'B' arms; the flashlight key, this loader's, then restarts into it; PTT does not key up
+    ee = eeprom()
+    ee[0x1FC4] |= 0x40
+    c = tx_boot_ee(ee)
+    c.uart_baud = 115_200
+    c.uart_in += b'B'; c.run(3_000_000)
+    assert bytes(c.uart_out[-3:]) == b'S\xa5\x5a' and c.uart_reload() == 26 and not c.resets, (bytes(c.uart_out[-3:]), c.uart_reload())
+    c.key = 'PTT'; c.run(1_000_000)
+    assert not c.rf.tx_on and not c.resets, 'PTT did something while armed'
+    c.key = None; c.run(200_000)
+    c.key = 'FLASH'; c.run(600_000)
+    assert c.resets == [0x55] and not c.levels()['LAMP'], c.resets
 
 
 def test_squelch_setting():
@@ -393,6 +418,9 @@ def test_pc_link():
 
 
 CAL = bytes(range(20, 68))                  # each byte of the power table its own number
+
+
+def tx_boot_ee(ee): return boot(ee, fw=FW_TX)
 
 
 def tx_boot(chan=None, cal=CAL, **k):       # chan: (RX, TX, RX tone, TX tone, byte 14), slot A on it

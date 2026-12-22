@@ -149,7 +149,7 @@ func withEdits(mem []byte, es []edit) []byte {
 	return out
 }
 
-func showSettings(mem []byte) error {
+func showSettings(mem []byte, h8 bool) error {
 	if !hasSettings(mem) {
 		return fmt.Errorf("no td-h3-fw settings here (check byte %02X): a radio or backup on other firmware", mem[cfgAddr])
 	}
@@ -158,6 +158,9 @@ func showSettings(mem []byte) error {
 		w = max(w, len(s.name))
 	}
 	for _, s := range settingsTable {
+		if hides(h8, s.num) {
+			continue
+		}
 		say(noteS.Render(fmt.Sprintf("%2d", s.num)) + "  " + fmt.Sprintf("%-*s", w, s.name) + "  " + valS.Render(s.value(mem)))
 	}
 	return nil
@@ -205,6 +208,9 @@ func runSet(portName, name, value string) error {
 		return err
 	}
 	okLine("backup saved: " + path)
+	if hides(onH8(p), s.num) {
+		return notOnH8(s)
+	}
 	if !hasSettings(mem) {
 		return fmt.Errorf("the radio holds no td-h3-fw settings (check byte %02X): nothing was written", mem[cfgAddr])
 	}

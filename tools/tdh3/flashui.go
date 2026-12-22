@@ -133,8 +133,6 @@ func (s *steps) ok(text string)   { s.end(); okLine(text) }
 func (s *steps) warn(text string) { s.end(); warnLine(text) }
 func (s *steps) end()             { s.sp.stop(); s.sp = nil }
 
-const holdPTT = "switch the radio off, then hold PTT and switch it on"
-
 // keepArmed is how often the flasher sends REMOTE's 0x80 (no key held) while it waits for PTT:
 // fw/remote.c disarms after 10 s with no byte from the computer, and 0x80 gets no answer.
 const keepArmed = 2 * time.Second
@@ -171,7 +169,7 @@ func setBaud(p port, baud int) {
 // closes when it's done with sp. The power-cycle way stays on the line for a radio that went quiet.
 func armed(p port, sp *spinner, stop <-chan struct{}, gone chan<- struct{}, fallback string) {
 	defer close(gone)
-	sp.set(fmt.Sprintf("press and hold %s now  %s", ambS.Render("PTT"), noteS.Render("(or "+fallback+")")))
+	sp.set(fmt.Sprintf("press and hold %s now  %s", ambS.Render(flashKey), noteS.Render("(or "+fallback+")")))
 	for {
 		select {
 		case <-stop:
@@ -192,17 +190,17 @@ func flashSteps(p port, img []byte, inFlash, running bool) (start time.Time, err
 		facts := progressFacts(len(img))
 		draw = func(f float64) { ui.write(f, facts(f)) }
 	}
-	listen := func() { show(stListen, caption(ambS, "switch on holding PTT")) }
-	ptt := strings.Replace(holdPTT, "PTT", ambS.Render("PTT"), 1)
+	listen := func() { show(stListen, caption(ambS, "switch on holding "+flashKey)) }
+	ptt := strings.Replace(holdKey(), flashKey, ambS.Render(flashKey), 1)
 	needPTT, erasing := !inFlash, false
 	var stop, gone chan struct{} // armed runs: close stop, wait for gone
 	switch {
 	case needPTT && running && restart(p):
 		st.ok("radio ready to restart into flash mode")
-		show(stListen, caption(ambS, "hold PTT"))
+		show(stListen, caption(ambS, "hold "+flashKey))
 		st.wait("")
 		stop, gone = make(chan struct{}), make(chan struct{})
-		go armed(p, st.sp, stop, gone, holdPTT)
+		go armed(p, st.sp, stop, gone, holdKey())
 	case needPTT:
 		listen()
 		st.wait(ptt)
@@ -265,6 +263,9 @@ func statusVersion(b []byte) (string, bool) {
 		return "", false
 	}
 	f := strings.Fields(string(m[1]))
+	if len(f) > 6 && f[6] == "TD-H8" {
+		return f[5] + " " + f[6], true
+	}
 	if v := f[len(f)-1]; strings.Contains(v, ".") && len(f) >= 5 {
 		return v, true
 	}

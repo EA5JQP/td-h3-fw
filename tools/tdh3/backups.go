@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -31,7 +31,13 @@ type clonePort interface {
 }
 
 // openClone opens the radio's port at the clone protocol's 38400. A var: tests stand in for the radio.
-var openClone = func(name string) (clonePort, error) { return open(name, 38400) }
+var openClone = func(name string) (clonePort, error) {
+	p, err := open(name, 38400)
+	if err != nil {
+		return nil, err
+	}
+	return &radioPort{clonePort: p}, nil
+}
 
 // saveNew writes the 8-byte ident and the EEPROM to path, never over a file already there.
 func saveNew(path string, ident, mem []byte) error {
@@ -39,7 +45,7 @@ func saveNew(path string, ident, mem []byte) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(append(bytes.Clone(ident), mem...))
+	_, err = f.Write(imageBytes(ident, mem))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -49,13 +55,13 @@ func saveNew(path string, ident, mem []byte) error {
 	return err
 }
 
-// saveBackup saves ident and mem as backups/td-h3-YYYYMMDD-HHMMSS.bin, or -2, -3 ... after it
+// saveBackup saves ident and mem as backups/td-h3-YYYYMMDD-HHMMSS.bin (td-h8- for a TD-H8), or -2, -3 ... after it
 // when that name is taken. It returns the file's name.
 func saveBackup(ident, mem []byte) (string, error) {
 	if err := os.MkdirAll(backupDir, 0o755); err != nil {
 		return "", err
 	}
-	stamp := "td-h3-" + backupClock().Format("20060102-150405")
+	stamp := strings.ToLower(model(isH8(ident))) + "-" + backupClock().Format("20060102-150405")
 	for n := 1; ; n++ {
 		path := filepath.Join(backupDir, stamp+".bin")
 		if n > 1 {
@@ -89,7 +95,7 @@ func saveEEPROM(args []string, force bool, ident, mem []byte) (string, error) {
 		return saveBackup(ident, mem)
 	}
 	if force {
-		return args[0], os.WriteFile(args[0], append(bytes.Clone(ident), mem...), 0o644)
+		return args[0], os.WriteFile(args[0], imageBytes(ident, mem), 0o644)
 	}
 	if err := saveNew(args[0], ident, mem); errors.Is(err, fs.ErrExist) {
 		return "", fmt.Errorf("%s is already there: give a new name, or --force to replace it", args[0])
@@ -129,7 +135,7 @@ func readBackups(dir string) ([]backupInfo, error) {
 		}
 		b.when = b.at.Format("2006-01-02 15:04:05")
 		if mem, err := loadImage(filepath.Join(dir, e.Name())); err != nil {
-			b.firmware = "not a TD-H3 backup"
+			b.firmware = "not a TD-H3 or TD-H8 backup"
 		} else {
 			if slices.Contains(settingsMagics, mem[cfgAddr]) {
 				b.firmware = "td-h3-fw"
@@ -142,7 +148,7 @@ func readBackups(dir string) ([]backupInfo, error) {
 	return out, nil
 }
 
-var datedName = regexp.MustCompile(`^td-h3-(\d{8}-\d{6})(-\d+)?\.bin$`)
+var datedName = regexp.MustCompile(`^td-h[38]-(\d{8}-\d{6})(-\d+)?\.bin$`)
 
 func backupsCmd() *cobra.Command {
 	return &cobra.Command{
