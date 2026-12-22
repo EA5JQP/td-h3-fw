@@ -63,10 +63,19 @@ static const __code uint8_t narrow_tab[] = {
     0x0A,0x03,0x14, 0x0B,0x03,0x24, 0x0C,0x03,0x44, 0x0D,0x13,0x44, 0x0E,0x1B,0x44,
     0x0F,0x3F,0x44, 0x12,0xE0,0xEB, 0x7F,0x00,0x00,
 };
-static const __code uint8_t rx_tab[] = {    // after the frequency and the squelch
-    0x63,0x16,0xAD, 0x60,0x1E,0xBD,
-    0x4A,0x15,0x7C, 0x4D,0x15,0x7C,         // CTCSS 1 and 2, Hz x 100: 55.0, no tone wanted
-    0x3A,0x40,0xC3, 0x58,0x84,0x05, 0x41,0x47,0x1A, 0x44,0x08,0xFD, 0x0A,0x7B,0xA0,
+static const __code uint8_t rx_tab[] = {    // last, after the tones
+    0x58,0x84,0x05, 0x41,0x47,0x1A, 0x44,0x08,0xFD, 0x0A,0x7B,0xA0,
+};
+// Squelch levels 0-9. REG_49: opens at bits 13:7, closes under 6:0, both 137 + dBm. REG_48 goes by the width.
+static const __code uint16_t sql48[2][10] = {
+    {0x21C2,0x1FBE,0x1FBE,0x1F3D,0x1F3D,0x1E3B,0x1DBA,0x1DBA,0x1D39,0x1D39},   // wide
+    {0x21C2,0x1EB8,0x1E37,0x1F37,0x1E37,0x1DB6,0x1BB6,0x1DB6,0x1DB6,0x1DB6},   // narrow
+};
+static const __code uint16_t sql49[4][10] = {
+    {0x0201,0x080D,0x088E,0x090F,0x0990,0x0A11,0x0B13,0x0C15,0x0D17,0x0E19},   // UHF wide
+    {0x0101,0x080F,0x0890,0x0911,0x0992,0x0A13,0x0B15,0x0C17,0x0D19,0x0E1B},   // UHF narrow
+    {0x0203,0x0B15,0x0B96,0x0C17,0x0C98,0x0D19,0x0D9A,0x0E9C,0x0F9E,0x10A0},   // VHF wide
+    {0x0101,0x0B15,0x0B96,0x0C17,0x0C98,0x0D9A,0x0E9C,0x0F9E,0x10A0,0x11A2},   // VHF narrow
 };
 
 static void table(const __code uint8_t *t, uint8_t n) __reentrant   // n: bytes
@@ -76,9 +85,12 @@ static void table(const __code uint8_t *t, uint8_t n) __reentrant   // n: bytes
 
 // REG_30: bits 13:12 the channel width (11 = 25 kHz, 00 = 12.5), 7 mute, 6 TX, 5 RX, 3 squelch, 2 chip on,
 // 1 calibrate. Every write goes through here with one of these, so nothing in this file can set TX.
-enum { ON = 0x06, IDLE = 0x0E, RX = 0x2E };
+enum { ON = 0x06, IDLE = 0x0E, RX = 0x2E, SQ = 0x08, MUTE = 0x80 };
 static uint8_t width;                       // REG_30's high byte: 0x70 wide, 0x40 narrow
+static uint8_t sq;                          // SQ, or 0 at level 0: the squelch stays open
+static uint8_t dcs;                         // REG_4E is set for DCS
 static void power(uint8_t lo) __reentrant { rf_write(0x30, (uint16_t)width << 8 | lo); }
+static void rx_on(void) { power(RX & ~SQ | sq); }
 
 void rf_init(void)
 {
@@ -91,7 +103,7 @@ void rf_init(void)
     rf_write(0x30, 0x40A6); delay_ms(100);
     rf_write(0x30, 0x4006); delay_ms(100);
     rf_write(0x1F, 0x5AA9);                 // GPIO0 puts out the tone match
-    width = 0x70;
+    width = 0x70; sq = SQ; dcs = 0;
 }
 
 void rf_freq(uint32_t f) __reentrant        // REG_29:2A count 62.5 Hz
@@ -101,28 +113,80 @@ void rf_freq(uint32_t f) __reentrant        // REG_29:2A count 62.5 Hz
     rf_write(0x2A, f);
 }
 
-void rf_tune(uint32_t f, uint8_t narrow) __reentrant
+// The DCS word: 0x800 | code, then 11 bits of Golay parity (TIA-603; generator 0xC75), as in bk4819.c.
+// Inverted, stock sets the unused 24th bit too.
+static uint32_t dcs_word(uint16_t t) __reentrant
 {
-    uint8_t uhf = f >= 30000000UL;
+    uint16_t data = t & 0x1FF | 0x800, d = data, r = 0;
+    for (uint8_t i = 12; i; i--, d <<= 1) {
+        r <<= 1;
+        if ((d ^ r) & 0x800) r ^= 0x475;
+        r &= 0x7FF;
+    }
+    return (data | (uint32_t)r << 12) ^ (t & 0x4000 ? 0xFFFFFFUL : 0);
+}
+
+// REG_5B, the CTCSS match (high byte) and unmatch (low) thresholds, go by the tone: 0B0A under 71.9 Hz, then one less in both bytes from each of these up.
+// Taken from stock for the 38 standard tones; between two of them its own step may fall elsewhere.
+static const __code uint16_t tone_steps[] = {719, 797, 885, 948, 1035, 1109, 1230, 1413, 1928};
+
+// REG_4A, 4D: CTCSS 1 and 2 in Hz x 100, 55.0 when not wanted; for DCS its bit rate, 134.4. REG_3A's low
+// bits turn the detectors on.
+static void rx_tone(uint16_t t) __reentrant
+{
+    if (t & 0x8000) {
+        uint32_t w = dcs_word(t);
+        rf_write(0x4A, 0x3480); rf_write(0x4D, 0x3480);
+        rf_write(0x4B, w >> 16); rf_write(0x4C, w);
+        rf_write(0x3A, width == 0x70 ? 0x44CA : 0x40CA);
+        rf_write(0x4E, 0x2402);
+        rf_write(0x5B, 0x0507);
+        dcs = 1;
+        return;
+    }
+    rf_write(0x4A, t ? t * 10 : 0x157C); rf_write(0x4D, 0x157C);
+    if (dcs) { rf_write(0x4E, 0x2602); dcs = 0; }   // back to CTCSS: what stock leaves there after it transmits
+    rf_write(0x3A, 0x40C3);
+    if (t) {
+        uint8_t n = 10;
+        for (uint8_t i = 0; i < sizeof tone_steps / 2; i++) if (t >= tone_steps[i]) n--;
+        rf_write(0x5B, (uint16_t)(n + 1) << 8 | n);
+    }
+}
+
+void rf_tune(uint32_t f, uint8_t narrow, uint8_t level, uint16_t tone) __reentrant
+{
+    uint8_t vhf = f < 30000000UL;
+    narrow = narrow != 0;
+    if (level > 9) level = 9;
     width = narrow ? 0x40 : 0x70;
     power(RX); power(IDLE);
+    sq = level ? SQ : 0;
     if (narrow) table(narrow_tab, sizeof narrow_tab); else table(wide_tab, sizeof wide_tab);
     rf_write(0x0A, 0x7C80);
     rf_write(0x05, 0x8763);
     rf_freq(f);
-    rf_write(0x48, narrow ? 0x1DB6 : 0x1E3B);
-    // Squelch: stock's factory level. Opens at bits 13:7, closes under 6:0, both 137 + dBm.
-    rf_write(0x49, uhf ? narrow ? 0x0A13 : 0x0A11 : narrow ? 0x0D9A : 0x0D19);
+    rf_write(0x48, sql48[narrow][level]);
+    rf_write(0x49, sql49[(uint8_t)(vhf << 1 | narrow)][level]);
+    rf_write(0x63, 0x16AD);
+    rf_write(0x60, 0x1EBD);
+    rx_tone(tone);
     table(rx_tab, sizeof rx_tab);
-    power(ON); power(RX);
+    power(ON); rx_on();
 }
 
 void rf_hop(uint32_t f) __reentrant
 {
     power(IDLE);
     rf_freq(f);
-    power(ON); power(RX);
+    power(ON); rx_on();
 }
 
+void rf_mute(uint8_t on) __reentrant { if (on) power(RX & ~SQ | sq | MUTE); else rx_on(); }
+void rf_sleep(void) { power(ON | MUTE); }
+void rf_wake(void) { power(RX & ~SQ | MUTE); rx_on(); }     // as stock's battery saver does
+
+uint8_t rf_sql_open(void) { return rf_read(0x1C) & 1; }
+uint8_t rf_tone_heard(void) { return RF_GPIO0; }            // REG_1F: GPIO0 = the tone match, both kinds
 int16_t rf_dbm(void) { return (int16_t)(rf_read(0x1B) >> 8) - 137; }
 uint8_t rf_noise(void) { return rf_read(0x1B); }

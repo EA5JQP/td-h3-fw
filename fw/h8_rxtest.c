@@ -4,15 +4,19 @@
 //   145.5 Enter   tune to 145.500 MHz        w n   wide, narrow
 //   f h r         how the next frequencies are set: f all of the channel (as stock does), h receiver
 //                 off, frequency, receiver on; r the frequency registers alone
-//   a             speaker amplifier on, off
+//   5s            squelch level 0-9, 0 = always open
+//   88.5t 23d 23i   CTCSS, DCS normal, DCS inverted; 0t none
+//   a             sound on, off: the amplifier follows the squelch and the tone
+//   m z           mute, sleep: again to end it
 //
-// Five lines a second: frequency, width, method, dBm, noise, REG_1C (its flags). The RX LED follows
-// REG_1C bit 0, the chip's squelch.
+// Five lines a second: frequency, width, method, dBm, noise, REG_1C (its flags), squelch level, then O
+// for squelch open and T for tone heard. The RX LED follows the chip's squelch.
 #include "hw.h"
 #include "rf.h"
 
 static __xdata uint32_t freq, typed;
-static __xdata uint8_t narrow, method, digits, frac;
+static __xdata uint8_t narrow, method, digits, frac, level, sound, mute, sleep;
+static __xdata uint16_t tone;
 
 static void put(const __code char *s) { while (*s) uart_putc(*s++); }
 
@@ -32,7 +36,8 @@ static void hex4(uint16_t v) __reentrant
 static void tune(uint8_t how) __reentrant
 {
     radio_rx_path(freq >= 30000000UL);
-    if (how == 'f') rf_tune(freq, narrow); else if (how == 'h') rf_hop(freq); else rf_freq(freq);
+    if (how != 'r') mute = sleep = 0;       // the others turn the receiver back on
+    if (how == 'f') rf_tune(freq, narrow, level, tone); else if (how == 'h') rf_hop(freq); else rf_freq(freq);
 }
 
 static void clear(void) { typed = 0; digits = 0; frac = 0xFF; }
@@ -58,7 +63,19 @@ static void key(uint8_t c) __reentrant
         clear();
     } else if (c == 'w' || c == 'n') { narrow = c == 'n'; tune('f'); }
     else if (c == 'f' || c == 'h' || c == 'r') method = c;
-    else if (c == 'a') AMP_ON = !AMP_ON;
+    else if (c == 's') { if (digits) { level = typed; tune('f'); } clear(); }
+    else if (c == 't') { if (digits) { tone = frac == 0xFF ? typed * 10 : typed; tune('f'); } clear(); }
+    else if (c == 'd' || c == 'i') {        // the code's digits are octal
+        uint16_t t = typed;
+        if (digits) {
+            tone = (c == 'd' ? 0x8000 : 0xC000) | (t / 100 << 6 | t / 10 % 10 << 3 | t % 10) & 0x1FF;
+            tune('f');
+        }
+        clear();
+    }
+    else if (c == 'a') sound = !sound;
+    else if (c == 'm') rf_mute(mute = !mute);
+    else if (c == 'z') { if ((sleep = !sleep)) rf_sleep(); else rf_wake(); }
 }
 
 static void report(void)
@@ -72,6 +89,8 @@ static void report(void)
     dec(d, 3);
     put(" dBm noise "); dec(rf_noise(), 3);
     put(" 1C="); hex4(flags);
+    put(" s"); dec(level, 1); uart_putc(' ');
+    uart_putc(flags & 1 ? 'O' : '-'); uart_putc(tone && rf_tone_heard() ? 'T' : '-');
     put("\r\n");
 }
 
@@ -84,13 +103,14 @@ void main(void)
     rf_init();
     hex4(rf_read(0x00));
     put("\r\n");
-    freq = 14550000UL; narrow = 0; method = 'f';
+    freq = 14550000UL; narrow = 0; method = 'f'; level = 5; tone = 0; sound = 0;
     clear();
     tune('f');
     t = now();
     for (;;) {
         WDT_KICK();
         if ((c = uart_getc()) >= 0) key(c);
+        AMP_ON = sound && rf_sql_open() && (!tone || rf_tone_heard());
         if ((uint16_t)(now() - t) >= 40) { t = now(); report(); }
     }
 }

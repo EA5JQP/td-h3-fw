@@ -8,9 +8,16 @@
 void rf_write(uint8_t reg, uint16_t v) __reentrant;
 uint16_t rf_read(uint8_t reg) __reentrant;
 void rf_init(void);                         // blocks about 0.5 s; leaves the receiver off
-void rf_tune(uint32_t f, uint8_t narrow) __reentrant;   // all of a channel, then RX on; f in 10 Hz
+// All of a channel, then RX on. f in 10 Hz; level 0-9, 0 = always open; tone as fw.h has it: 0 none, CTCSS
+// in 0.1 Hz, DCS = 0x8000 | [0x4000 inverted] | 9-bit code.
+void rf_tune(uint32_t f, uint8_t narrow, uint8_t level, uint16_t tone) __reentrant;
 void rf_hop(uint32_t f) __reentrant;        // another frequency, same bandwidth: RX off, retune, RX on
 void rf_freq(uint32_t f) __reentrant;       // the frequency registers alone
+void rf_mute(uint8_t on) __reentrant;
+void rf_sleep(void);                        // the receiver off; the channel is kept
+void rf_wake(void);
+uint8_t rf_sql_open(void);                  // a signal over the squelch, whatever its tone
+uint8_t rf_tone_heard(void);                // the tuned tone is there (no tone tuned: no meaning)
 int16_t rf_dbm(void);
 uint8_t rf_noise(void);                     // 0-255, lower is cleaner
 

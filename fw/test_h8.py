@@ -14,7 +14,13 @@ from emu_h8 import H8  # noqa: E402
 from test_emu_h8 import STOCK  # noqa: E402
 
 FW = os.path.join(HERE, 'build', 'td-h8-rxtest.bin')
-CHANNELS = {'VHF wide': (14550000, 0), 'VHF narrow': (14550000, 1), 'UHF wide': (43350000, 0), 'UHF narrow': (43350000, 1)}
+# name -> frequency, narrow, squelch level, tone as stock stores it, the same typed at the test program
+CHANNELS = {
+    'VHF wide': (14550000, 0, 5, 'FFFF', '0t'), 'VHF narrow': (14550000, 1, 0, 'FFFF', '0t'),
+    'UHF wide': (43350000, 0, 0, '8508', '88.5t'), 'UHF narrow': (43350000, 1, 9, 'FFFF', '0t'),
+    'VHF D023N': (14550000, 0, 3, '2380', '23d'), 'UHF narrow D754I': (43350000, 1, 1, '54C7', '754i'),
+    'VHF narrow D023N': (14550000, 1, 7, '2380', '23d'), 'UHF wide 254.1': (43350000, 0, 6, '4125', '254.1t'),
+}
 
 
 class Board(H8):
@@ -38,13 +44,13 @@ def say(c, text):
     del c.uart_out[:]
     n = len(c.rf.writes)
     c.uart_in += text.encode()
-    c.run(1_500_000)
+    c.run(1_500_000 + 700_000 * len(re.findall('[wnstdi]', text)))
     lines = [x for x in c.uart_out.decode().split('\r\n') if x]
     return c.rf.writes[n:], lines
 
 
 def last(lines):
-    m = [re.fullmatch(r'(\d{3}\.\d{5}) ([WN]) ([fhr]) (-?\d+) dBm noise (\d+) 1C=([0-9A-F]{4})', x) for x in lines]
+    m = [re.fullmatch(r'(\d{3}\.\d{5}) ([WN]) ([fhr]) (-?\d+) dBm noise (\d+) 1C=([0-9A-F]{4}) s(\d) ([O-])([T-])', x) for x in lines]
     m = [x for x in m if x]
     assert m, lines
     return m[-1].groups()
@@ -98,13 +104,58 @@ def stock_boot(ee=None):
     return c
 
 
+def test_squelch_and_tones():
+    c = boot()
+    heard = None
+    level = -80
+    c.rf.dbm, c.rf.tone = lambda f: level, lambda f: heard
+    amp = lambda: c.levels()['AMP']
+    got = last(say(c, 'a')[1])
+    assert got[6:] == ('5', 'O', '-') and amp(), got
+    for level, want in ((-128, 0), (-80, 1)):
+        c.run(1_500_000)
+        assert amp() == want, 'the amplifier does not follow the squelch'
+    # each level's own threshold (VHF wide), from REG_49: opens at it, not 1 dB under
+    for lv, dbm in ((1, -115), (5, -111), (9, -104)):
+        level = -128
+        say(c, '%ds' % lv)
+        for level, want in ((dbm - 1, '-'), (dbm, 'O')):
+            got = last(say(c, '')[1])
+            assert got[6:8] == (str(lv), want), (level, got)
+    level = -80
+    for typed, right, wrong in (('88.5t', 885, 915), ('23d', 0x8000 | 0o23, 0xC000 | 0o23),
+                                ('754i', 0xC000 | 0o754, 0x8000 | 0o754), ('100.0t', 1000, 0x8000 | 0o23)):
+        say(c, typed)
+        for heard, want in ((None, 0), (wrong, 0), (right, 1)):
+            got = last(say(c, '')[1])
+            assert got[7:] == ('O', 'T' if want else '-') and amp() == want, (typed, heard, got)
+    say(c, '0t')
+    assert amp()
+    assert say(c, 'm')[0] == [(0x30, 0x70AE)] and say(c, 'm')[0] == [(0x30, 0x702E)]
+    assert say(c, 'z')[0] == [(0x30, 0x7086)] and not c.rf.rx_on and not amp()
+    assert say(c, 'z')[0] == [(0x30, 0x70A6), (0x30, 0x702E)] and c.rf.rx_on
+    say(c, '0s')
+    assert c.rf.regs[0x30] == 0x7026, 'level 0 leaves the squelch on'
+
+
+def test_ctcss_steps():
+    """REG_5B at both ends of each range of standard tones, as stock was seen to write it for all 38."""
+    c = boot()
+    for n, ends in ((10, (670,)), (9, (719, 770)), (8, (797, 854)), (7, (885, 915)), (6, (948, 1000)), (5, (1035, 1072)),
+                    (4, (1109, 1188)), (3, (1230, 1365)), (2, (1413, 1862)), (1, (1928, 2503))):
+        for t in ends:
+            w = dict(say(c, '%.1ft' % (t / 10))[0])
+            assert (w[0x4A], w[0x5B]) == (t * 10, (n + 1) << 8 | n), (t, '%04X' % w[0x5B])
+
+
 def stock_channel(item):
     """What stock writes to open this channel, from a VFO record in the EEPROM."""
-    ee, f, narrow = item
+    ee, f, narrow, level, tone, _ = item
     ee = bytearray(ee)
     bcd = bytes(int(('%08d' % f)[i:i + 2], 16) for i in (6, 4, 2, 0))
     for a in (0x1B50, 0x1B60):
-        ee[a:a + 16] = bcd * 2 + b'\xff' * 4 + bytes([0, 0, 0x28 if narrow else 0x20, 0])
+        ee[a:a + 16] = bcd * 2 + bytes.fromhex(tone) * 2 + bytes([0, 0, 0x28 if narrow else 0x20, 0])
+    ee[0x0CA9] = level
     w = stock_boot(ee).rf.writes
     i = max(n for n, x in enumerate(w) if x[0] == 0x15)
     return w, w[i - 2:-1]
@@ -121,11 +172,14 @@ def test_same_as_stock():
     n = full.index((0x30, 0x0000))
     init = c.rf.writes[:c.rf.writes.index((0x1F, 0x5AA9)) + 1]
     assert init == full[n:n + len(init)], 'the chip set-up differs from stock'
-    for name, (f, narrow) in CHANNELS.items():
-        say(c, 'n' if narrow else 'w')
+    bad = []
+    for name, (f, narrow, level, _, typed) in CHANNELS.items():
+        say(c, ('n' if narrow else 'w') + '%ds' % level + typed)
         ours = say(c, 'f%.5f\r' % (f / 1e5))[0]
-        assert ours == stock[name][1], '%s:\n ours  %s\n stock %s' % (name, *(
-            ' '.join('%02X=%04X' % x for x in w) for w in (ours, stock[name][1])))
+        if ours != stock[name][1]:
+            bad.append('%s:\n ours  %s\n stock %s' % (name, *(
+                ' '.join('%02X=%04X' % x for x in w) for w in (ours, stock[name][1]))))
+    assert not bad, '\n'.join(bad)
 
 
 if __name__ == '__main__':
