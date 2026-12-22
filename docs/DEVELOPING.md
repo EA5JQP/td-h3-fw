@@ -371,8 +371,8 @@ and `bk_at1846s.c` gives it the `bk_*` calls the shared code makes. The TD-H3 im
 only the TD-H8 changes: compare them with `VER` fixed.
 
 Menu items left out (`hidden_items`, main.c; the others keep their numbers): AM and SSB, attenuator, compander,
-6.25 kHz, tail tone, FREQ FIND and the weather alert, which the AT1846S can't do or isn't known to; BRIGHTNESS, DIM
-and KEY LIGHT, as the backlight only goes on and off; TX BANDS, as it has only the ham ones.
+6.25 kHz, tail tone, FREQ FIND and the weather alert, which the AT1846S can't do or isn't known to; KEY LIGHT,
+which no pin is known for; TX BANDS, as it has only the ham ones.
 
 What stock H8 does, and this firmware with it (found in the emulator, then heard to work on a radio, 2026-12-22):
 

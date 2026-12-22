@@ -5,6 +5,11 @@
 
 #define P02CFG XREG(0xF002)
 #define P43CFG XREG(0xF043)
+#define PWM3DIV XREG(0xF12D)
+#define PWMP3L XREG(0xF136)
+#define PWMP3H XREG(0xF137)
+#define PWMD3L XREG(0xF146)
+#define PWMD3H XREG(0xF147)
 
 __sbit __at(0x83) LCD_RST;   // P0.3
 __sbit __at(0x86) LCD_CS;    // P0.6

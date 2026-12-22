@@ -1129,7 +1129,7 @@ static void menu_value(uint8_t i) __reentrant   // into the back half of buf, VA
 #define M_ACT(i) ((i) >= M_GLINK && (i) <= M_DEL || (i) == M_PC || (uint8_t)((i) - M_DTMF) < 2)   // DTMF CODES, CALL ID
 #ifdef MENU_HIDES
 // What the TD-H8 has no part for, or not yet (docs/DEVELOPING.md). Items keep their numbers.
-static const __code uint8_t hidden_items[] = {M_ATT, M_COMP, M_NAR, M_MODE, M_TXB, M_TAIL, M_FF, M_WXM, M_DIM, M_BRIGHT, M_KEYL, M_WX};      // in the menu's order
+static const __code uint8_t hidden_items[] = {M_ATT, M_COMP, M_NAR, M_MODE, M_TXB, M_TAIL, M_FF, M_WXM, M_KEYL, M_WX};      // in the menu's order
 static uint8_t hid_under(uint8_t i) __reentrant
 {
     uint8_t n = 0;

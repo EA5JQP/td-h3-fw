@@ -8,15 +8,20 @@ void ports_init(void)
     P0 = 0x08; P1 = 0xFA; P2 = 0x10; P3 = 0x7F; P4 = 0x36; P5 = 0x00;
     P0TRIS = 0xFC; P1TRIS = 0x0D; P2TRIS = 0x7E; P3TRIS = 0x60; P4TRIS = 0xFE; P5TRIS = 0x3A;
     P40CFG = 1;                             // battery sense is analog
+    // PWM3 -> P4.3, the backlight: the TD-H3's rate and period 200. Code 5 there is PG3 in the CMS80F261x
+    // datasheet (3.4). Stock only switches the pin.
+    PWMCON = 0; PWMOE |= 8; PWM23PSC = 1; PWMLOADEN |= 8; PWMPINV &= ~8;
+    PWM3DIV = 0; PWMCNTM |= 8; PWMP3H = 0; PWMP3L = 200; PWMD3H = 0; PWMD3L = 0; PWMCNTE |= 8;
+    P43CFG = 5;
 #ifndef NO_TX                               // PWM1 -> P0.2, the PA's bias, as stock sets it: period 200, 0 now
-    PWMCON = 0; PWMOE |= 2; PWM01PSC = 5; PWMLOADEN |= 2; PWMPINV &= ~2;
+    PWMOE |= 2; PWM01PSC = 5; PWMLOADEN |= 2; PWMPINV &= ~2;
     PWM1DIV = 0; PWMCNTM |= 2; PWMP1H = 0; PWMP1L = 200; PWMD1H = 0; PWMD1L = 0; PWMCNTE |= 2;
     P02CFG = 5;
 #endif
 }
 
-void backlight(uint8_t duty) __reentrant { LCD_BL = duty != 0; }    // on or off: stock never dims it
-void torch_pwm(uint8_t duty) __reentrant { LAMP = duty != 0; }      // the same for the flashlight
+void backlight(uint8_t duty) __reentrant { PWMCNTE &= ~8; PWMD3L = duty; PWMCNTE |= 8; }
+void torch_pwm(uint8_t duty) __reentrant { LAMP = duty != 0; }      // on or off: its pin has only PWM1, which is the PA's bias
 void key_light(uint8_t duty) __reentrant { (void)duty; }
 #ifdef NO_TX
 void apc(uint8_t duty) __reentrant { (void)duty; }                  // P0.2 stays low

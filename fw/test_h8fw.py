@@ -129,7 +129,7 @@ def test_boot():
     assert tuned(c) == 14550000 and awake(c), tuned(c)
     p = c.levels()
     assert (p['VRX_P'], p['URX_P'], p['UTX_P'], p['VTX_P']) == (0, 1, 1, 1) and not p['AMP'] and not p['LAMP'], p
-    assert c.sfr[0xC0] & 8, 'the backlight is off'
+    assert c.xram[0xF146] == 200 and c.xram[0xF043] == 5, 'the backlight is off'
     assert not c.sfr[0x80] & 4 and c.sfr[0x9A] & 4, 'P0.2 (APC) is not held low'
     assert c.ee.writes == [], 'wrote to the EEPROM at boot'
     assert c.xram[0xF692] == 0xE0, 'the battery is over any other reference'
@@ -249,7 +249,7 @@ def test_menu():
         if menu() == first: break
         seen.append(menu())
     seen.append(first)
-    hidden = {1, 2, 3, 5, 12, 14, 28, 30, 36, 37, 38, 44}   # main.c hidden_items, by the enum
+    hidden = {1, 2, 3, 5, 12, 14, 28, 30, 38, 44}   # main.c hidden_items, by the enum
     assert set(seen) == set(range(54)) - hidden, sorted(set(range(54)) - hidden ^ set(seen))
     shot(c, 'menu_end')
     press(c, '2'); press(c, '9')            # FREQ FIND's number: refused
@@ -373,6 +373,31 @@ def test_squelch_setting():
     assert c.rf.regs[0x49] > a, 'SQUELCH up did not raise the threshold'
     c.run(12_000_000)
     assert c.ee.writes and all(0x1FC0 <= w < 0x1FF0 for w in c.ee.writes), [hex(w) for w in c.ee.writes[:8]]
+
+
+def test_brightness_dim():                  # PWM3 on P4.3: BRIGHTNESS as picked, DIM after LIGHT, dark, a key; PWM1 (the PA) not touched
+    c = boot(fw=FW_TX)
+    duty = lambda: c.xram[0xF146]
+    def item(n, *k):
+        for x in ('MENU', *n, 'MENU', *k, 'MENU', 'VFO'): press(c, x)
+        c.run(400_000)
+    press(c, 'MENU'); press(c, '3'); press(c, '8'); press(c, 'MENU')
+    seen = []
+    for _ in range(9): press(c, 'DOWN'); c.run(600_000); seen.append(duty())
+    assert seen == [80, 71, 63, 56, 50, 45, 40, 36, 32], seen
+    shot(c, 'bright')
+    for _ in range(3): press(c, 'UP')
+    press(c, 'MENU'); press(c, 'VFO'); c.run(3_000_000)
+    assert duty() == 45 and c.ee.mem[0x1FCC] >> 4 == 4, duty()
+    c.key = 'PTT'; c.run(3_000_000)
+    assert c.rf.tx_on and duty() == 45 and c.levels()['APC'], (duty(), c.levels())
+    c.key = None; c.run(2_000_000)
+    assert not c.levels()['APC'] and duty() == 45
+    item('36', 'DOWN')                      # LIGHT 10 s; DIM is 10 s
+    assert duty() == 45
+    c.run(11 * 800_000); assert duty() == 32, ('not dim', duty())
+    c.run(10 * 800_000); assert duty() == 0, ('not dark', duty())
+    press(c, 'UP'); c.run(400_000); assert duty() == 45, ('a key did not light it', duty())
 
 
 def test_ptt_and_lamp():
