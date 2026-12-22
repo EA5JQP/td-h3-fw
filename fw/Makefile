@@ -69,6 +69,21 @@ test: all rxonly
 	$(PY) test_fw.py $(T)
 	$(if $(T)$(NOBUDGET),,@$(MAKE) -s cref >/dev/null && python3 ../tools/budget.py)
 
+# TD-H8 (boards/td-h8.*): so far a receive-only test program for its AT1846S driver, over USB-C.
+#   make h8        -> build/td-h8-rxtest.bin. It has no transmit code.
+#   make test-h8rx -> build it and run fw/test_h8.py
+H8SRC = h8_rxtest.c boards/td-h8.c rf_at1846s.c
+h8: build/td-h8-rxtest.bin
+build/td-h8-rxtest.bin: $(H8SRC) rf.h hw.h boards/td-h8.h Makefile
+	@mkdir -p build/td-h8-rxtest
+	@for f in $(H8SRC); do $(SDCC) $(CFLAGS) -I. -DBOARD_TD_H8 -c $$f -o build/td-h8-rxtest/ || exit 1; done
+	$(SDCC) $(CFLAGS) $(addprefix build/td-h8-rxtest/,$(notdir $(H8SRC:.c=.rel))) -o build/td-h8-rxtest/fw.ihx
+	@grep -Eq '00000000 +l_XINIT' build/td-h8-rxtest/fw.map || { echo "initialized XDATA found: use plain assignments"; exit 1; }
+	$(MAKEBIN) -s 63488 -p build/td-h8-rxtest/fw.ihx $@
+	@echo "$@: $$(stat -c %s $@) bytes"
+test-h8rx: h8
+	$(PY) test_h8.py $(T)
+
 # The TD-H8's emulator (tools/emu_h8.py): needs no build, and boots stock H8 when it is in stock/.
 test-h8:
 	$(PY) ../tools/test_emu_h8.py $(T)
@@ -122,4 +137,4 @@ bump:
 clean:
 	rm -rf build
 
-.PHONY: all rxonly cref asm test test-h8 budget screenshots demo wiki bump clean
+.PHONY: all rxonly cref asm test h8 test-h8 test-h8rx budget screenshots demo wiki bump clean

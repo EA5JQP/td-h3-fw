@@ -76,7 +76,7 @@ class AT1846S:
             word = (r.get(0x4B, 0) & 0x7F) << 16 | r.get(0x4C, 0)
             if r.get(0x4E, 0) & 0x100: word ^= 0x7FFFFF        # the chip's own invert bit
             return sel == 2 and bool(det & 2) and word == dcs_word(t)
-        return sel == 3 and bool(det & 1) and abs(r.get(0x4A, 0) - t * 10) <= 50   # REG_4A: Hz x 100
+        return sel != 2 and bool(det & 1) and abs(r.get(0x4A, 0) - t * 10) <= 50   # REG_4A: Hz x 100
 
     def gpio0(self):                # DECODE: the tone match, while REG_1F has GPIO0 as the CSS output
         return self.tone_match() if self.regs.get(0x1F, 0) & 3 == 1 else True
@@ -86,7 +86,7 @@ class AT1846S:
             n = self.noise(self.freq()) if self.noise else 10 if self.rssi() > 20 else 60
             return self.rssi() << 8 | n
         if reg == 0x1C:             # flags: 0 signal, 1 none, 9 CTCSS 1 match
-            ctcss = self.regs.get(0x4E, 0) >> 9 & 3 == 3 and self.tone_match()
+            ctcss = self.regs.get(0x4E, 0) >> 9 & 3 != 2 and self.tone_match()
             return (0x0200 if ctcss else 0) | (1 if self.squelch() else 2)
         return self.regs.get(self.page(reg), 0)
 

@@ -91,6 +91,9 @@ __sfr __at(0xEE) SPDR;
 #define PS_MOSI   XREG(0xF699)  // SPI data pin select (stock writes 0x05 = P0.5)
 #define PS_RXD1   XREG(0xF69E)  // UART1 RX pin select (stock writes 0x11 = P1.1)
 
+#ifdef BOARD_TD_H8
+#include "boards/td-h8.h"                   // the same MCU, other pins
+#else
 // Pins (schematic net names). Active-low RF path enables sit behind PNP drivers.
 __sbit __at(0x80) KEY_R4;    // P0.0
 __sbit __at(0x81) KEY_R3;    // P0.1
@@ -126,6 +129,7 @@ __sbit __at(0xDA) BK_SDA;    // P5.2  BK4819 3-wire bus
 __sbit __at(0xDB) BK_SCN;    // P5.3
 __sbit __at(0xDC) BK_SCK;    // P5.4
 __sbit __at(0xDD) URX_N;     // P5.5  UHF RX path, 0 = on
+#endif
 __sbit __at(0xAF) EA;
 
 // Watchdog kick: timed-access write, exactly as stock does it.
