@@ -16,6 +16,7 @@
 | The flasher keeps saying **plug the radio's USB-C cable into the computer** | Check the cable carries data; on a TD-H3 Plus it never finds one: this firmware is for the TD-H3 only |
 | Flash with two radios plugged in | The flasher lists them, numbered: type the number of the one to flash |
 | `no answer from flash mode` | Switch off, hold **PTT**, switch on again |
+| `no good answer in 10 tries`, or `lost the radio's cable` | Use another cable, or a USB port on the computer itself instead of a hub, and flash again |
 | Check the version afterwards | **MENU**, **5** **4** (VERSION) |
 | Back up the radio first | **MENU**, **4** **8** (PC LINK), **MENU**, then `tdh3 eeprom backup my-radio-backup.bin` |
 | Reset every setting to its default | **MENU**, **4** **8** (PC LINK), **MENU**, then `tdh3 reset` ([below](#resetting-every-setting-to-its-default)) |
@@ -189,6 +190,19 @@ PTT and switch it on (the old way in step 3), and it carries on by itself:
   [ok] flash mode
   [ok] erased
 ```
+
+The radio checks each piece of the firmware as it stores it, and the flasher goes on only when the
+radio says that piece is right. If a cable or USB hub spoils something on the way, the flasher sends
+it again and tells you at the end how many pieces (blocks) that took:
+
+```
+  [!!] 3 of 1885 blocks went more than once: this cable or hub spoils data
+```
+
+The flash is good, but a shorter cable, or a USB port on the computer itself, is the better choice
+next time. If a piece doesn't get through in 10 tries, the flasher stops with **no good answer**.
+The radio stays in flash mode with its screen dark, and nothing is broken: change the cable or the
+port and flash again.
 
 If the last line is amber instead of green, the flash went through but the radio didn't
 answer over the cable (REMOTE off): check MENU → VERSION (item 54) yourself.

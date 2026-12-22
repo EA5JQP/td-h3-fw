@@ -167,7 +167,7 @@ func TestImageVersion(t *testing.T) {
 }
 
 // bootSim is the bootloader as h3bootloader.bin behaves: A5s until the handshake, then an erase
-// that loses the next `lost` packets (it doesn't read the UART while it erases), then each block
+// that loses the next `lost` block 0s (it doesn't read the UART while it erases), then each block
 // in order answered A3 and nothing for any other. After block0Tries lost block 0s the user
 // power-cycles it, holding PTT, while the flasher drains the line.
 //
@@ -198,8 +198,8 @@ func (b *bootSim) Write(w []byte) (int, error) {
 	if len(w) == 36 && (w[0] == 0xA1 || w[0] == 0xA2) {
 		switch blk := int(w[1])<<8 | int(w[2]); {
 		case b.lost > 0:
-			b.lost--
 			if blk == 0 {
+				b.lost--
 				if b.lost0++; b.lost0 == block0Tries {
 					b.cycle = 3 // the ack's and the drain's empty reads, then the power-cycle lands
 				}

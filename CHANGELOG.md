@@ -17,6 +17,10 @@ starts with its part of this list.
   one, so you don't keep one that other firmware changed thinking it's the original.
 - New `tdh3 calibration reset`: puts TIDRADIO's standard power calibration on a radio that lost its own and
   has no backup of it. Check the power on a power meter afterwards.
+- Flashing copes with a cable or USB hub that spoils a byte now and then. Before, one spoiled answer
+  stopped it with **no ack**. Now the block goes again, and the flasher tells you at the end if any did.
+- If the radio's cable drops out while the flasher waits for flash mode, it says so and stops. Before, it
+  waited for ever.
 
 ## 0.70.1
 

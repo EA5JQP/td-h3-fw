@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 )
 
@@ -16,16 +17,22 @@ type port interface {
 
 // readN reads n bytes or gives up after d.
 func readN(p port, n int, d time.Duration) []byte {
+	b, _ := readErr(p, n, d)
+	return b
+}
+
+// readErr is readN that also says why it stopped early: a port that went away isn't a quiet one.
+func readErr(p port, n int, d time.Duration) (buf []byte, err error) {
 	p.SetReadTimeout(50 * time.Millisecond)
-	buf, tmp, end := []byte{}, make([]byte, 64), time.Now().Add(d)
+	tmp, end := make([]byte, 64), time.Now().Add(d)
 	for len(buf) < n && time.Now().Before(end) {
 		k, err := p.Read(tmp[:min(64, n-len(buf))])
 		if err != nil {
-			break
+			return buf, err
 		}
 		buf = append(buf, tmp[:k]...)
 	}
-	return buf
+	return buf, nil
 }
 
 func sum8(b []byte) (s byte) {
@@ -155,6 +162,7 @@ type flashEvent int
 const (
 	flashFound    flashEvent = iota // the bootloader answered: erasing
 	flashNoAnswer                   // block 0 went unanswered: power-cycle with PTT held, flash starts over
+	flashResent                     // a block or its answer was spoiled on the way and it took another try
 )
 
 // bootHandshake waits for bootA5s A5 bytes in a row (our firmware's REMOTE stream holds A5 bytes too,
@@ -164,8 +172,16 @@ const (
 func bootHandshake(p port, on func(flashEvent)) error {
 	const quiet = 500 * time.Millisecond
 	run, answered, last := 0, false, time.Now()
+	readable := time.Now()
 	for {
-		b := readN(p, 1, 100*time.Millisecond)
+		b, err := readErr(p, 1, 100*time.Millisecond)
+		if err == nil || err == io.EOF {
+			readable = time.Now()
+		} else if time.Since(readable) > quiet { // the port is gone: it would wait here for ever
+			return fmt.Errorf("lost the radio's cable (%w): plug it in again, on the computer itself if it was on a hub, and flash again", err)
+		} else {
+			time.Sleep(10 * time.Millisecond)
+		}
 		if len(b) == 0 {
 			switch {
 			case time.Since(last) < quiet:
@@ -200,31 +216,88 @@ again:
 	if err := bootHandshake(p, on); err != nil {
 		return err
 	}
-	for i, pkt := range pk {
-		for try := 1; ; try++ {
-			if _, err := p.Write(pkt); err != nil {
-				return fmt.Errorf("block %d: %w", i, err)
-			}
-			junk, ok := ack(p, time.Second)
-			if ok {
-				break
-			}
-			if i > 0 {
-				return fmt.Errorf("block %d: no ack (% x); power-cycle with PTT held and flash again", i, junk)
-			}
-			if try < block0Tries {
-				continue
-			}
-			// Still nothing: start over from a fresh power-on.
+	for i := 0; i < len(pk); {
+		n, heard, err := flashBlock(p, pk, i, func() { on(flashResent) })
+		switch {
+		case err != nil:
+			return err
+		case n > 0:
+			i += n
+			progressFn(float64(i) / float64(len(pk)))
+		case i == 0: // still nothing: start over from a fresh power-on
 			on(flashNoAnswer)
 			for len(readN(p, 64, time.Second)) > 0 {
 			}
 			goto again
+		case i == len(pk)-1:
+			return errors.New("the last block went unanswered: if the radio doesn't start, power-cycle it with PTT held and flash again")
+		default:
+			return fmt.Errorf("block %d: no good answer in %d tries (% x): use another cable, or a USB port on the computer itself instead of a hub; then power-cycle with PTT held and flash again", i, blockTries, heard)
 		}
-		progressFn(float64(i+1) / float64(len(pk)))
 	}
 	return nil
 }
+
+// flashBlock gets block i in and returns how many blocks went in, 0 if none did, and what came back
+// instead of an A3. resent is called if it took more than one try.
+//
+// No A3 means the block was spoiled on the way there, or its A3 on the way back. The bootloader
+// can't say which: a block it already has, one with a bad sum and one further on than it expects
+// all go without an answer and change nothing (h3bootloader.bin 0x0175-0x017D, 0x01DE-0x01E8,
+// 0x0265-0x0279). So the next block goes too: its A3 means both are in, as it is written only once
+// this one is. If that stays quiet, this one goes again, and then one block further on each try,
+// as the next one's A3 may have been spoiled as well.
+func flashBlock(p port, pk [][]byte, i int, resent func()) (n int, heard []byte, err error) {
+	last, tries, lastSent, lastHeard := len(pk)-1, blockTries, 0, false
+	if i == 0 {
+		tries = block0Tries
+	}
+	for try := 1; try <= tries && lastSent < lastTries; try++ {
+		for k := i; k <= min(i+try, last); k++ {
+			wait := ackWait
+			if k == 0 {
+				wait = time.Second
+			} else if i == 0 && len(heard) == 0 && try != tries/2 {
+				break // block 0 is most likely lost in the erase (block0Tries): ask the next ones just once
+			}
+			if _, err := p.Write(pk[k]); err != nil {
+				return 0, heard, fmt.Errorf("block %d: %w", k, err)
+			}
+			junk, ok := ack(p, wait)
+			if ok {
+				if k > i || i > 0 && try > 1 {
+					resent()
+					for len(readN(p, 64, ackWait/4)) > 0 { // a late A3 must not count for a later block
+					}
+				}
+				return k - i + 1, heard, nil
+			}
+			heard = append(heard, junk...)
+			if k == last {
+				lastSent++
+				// A5s are a bootloader just switched on, not a spoiled A3
+				lastHeard = lastHeard || slices.ContainsFunc(junk, func(b byte) bool { return b != 0xA5 })
+			}
+		}
+	}
+	if lastHeard {
+		// The last block started the new firmware, which won't answer for it. The bootloader sends
+		// nothing but the A3, so what came back was that, spoiled. The caller asks the radio its
+		// version next.
+		resent()
+		return last - i + 1, heard, nil
+	}
+	return 0, heard, nil
+}
+
+// How long an A3 may take (it comes in a few ms; a hub adds some), and how often a block goes.
+// The last block goes less often: after it the new firmware runs, and shouldn't hear blocks.
+var ackWait = 300 * time.Millisecond
+
+const (
+	blockTries = 10
+	lastTries  = 3
+)
 
 // block0Tries is how often block 0 goes, a second apart, before the flasher asks for a power-cycle.
 // The bootloader erases right after the handshake without reading the UART (h3bootloader.bin

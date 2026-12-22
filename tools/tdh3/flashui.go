@@ -194,7 +194,7 @@ func flashSteps(p port, img []byte, inFlash, running bool) (start time.Time, err
 	}
 	listen := func() { show(stListen, caption(ambS, "switch on holding PTT")) }
 	ptt := strings.Replace(holdPTT, "PTT", ambS.Render("PTT"), 1)
-	needPTT, erasing := !inFlash, false
+	needPTT, erasing, resent := !inFlash, false, 0
 	var stop, gone chan struct{} // armed runs: close stop, wait for gone
 	switch {
 	case needPTT && running && restart(p):
@@ -230,6 +230,8 @@ func flashSteps(p port, img []byte, inFlash, running bool) (start time.Time, err
 			listen()
 			st.wait(ptt)
 			needPTT, erasing = true, false
+		case flashResent:
+			resent++
 		}
 	}, func(f float64) {
 		if erasing {
@@ -243,6 +245,9 @@ func flashSteps(p port, img []byte, inFlash, running bool) (start time.Time, err
 		<-gone
 	}
 	st.end()
+	if err == nil && resent > 0 {
+		warnLine(fmt.Sprintf("%d of %d blocks went more than once: this cable or hub spoils data", resent, (len(img)+31)/32))
+	}
 	return start, err
 }
 
