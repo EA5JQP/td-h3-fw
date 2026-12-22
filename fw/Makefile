@@ -76,11 +76,18 @@ H8SRC = h8_rxtest.c boards/td-h8.c rf_at1846s.c
 h8: build/td-h8-rxtest.bin
 build/td-h8-rxtest.bin: $(H8SRC) rf.h hw.h boards/td-h8.h Makefile
 	@mkdir -p build/td-h8-rxtest
-	@for f in $(H8SRC); do $(SDCC) $(CFLAGS) -I. -DBOARD_TD_H8 -c $$f -o build/td-h8-rxtest/ || exit 1; done
+	@for f in $(H8SRC); do $(SDCC) $(CFLAGS) -I. -DBOARD_TD_H8 -DNO_TX -c $$f -o build/td-h8-rxtest/ || exit 1; done
 	$(SDCC) $(CFLAGS) $(addprefix build/td-h8-rxtest/,$(notdir $(H8SRC:.c=.rel))) -o build/td-h8-rxtest/fw.ihx
 	@grep -Eq '00000000 +l_XINIT' build/td-h8-rxtest/fw.map || { echo "initialized XDATA found: use plain assignments"; exit 1; }
 	$(MAKEBIN) -s 63488 -p build/td-h8-rxtest/fw.ihx $@
 	@echo "$@: $$(stat -c %s $@) bytes"
+#   make h8-objs   -> compiles the shared code for the TD-H8 and lists what it still lacks to link
+H8FW = main.c radio.c scan.c clone.c remote.c eeprom.c glyphs.c tones.c help.c bk_at1846s.c rf_at1846s.c boards/td-h8.c
+H8CDEFS := $(shell python3 ../tools/asmcheck.py defs 0 "")   # all C: the asm is for the TD-H3's pins
+h8-objs: build/version
+	@mkdir -p build/td-h8
+	@printf '%s\n' $(H8FW) | xargs -P 4 -I @ $(SDCC) $(filter-out $(CDEFS),$(CFLAGS)) $(H8CDEFS) -DNO_TX -I. -DBOARD_TD_H8 -c @ -o build/td-h8/
+	@python3 ../tools/undef51.py $(addprefix build/td-h8/,$(notdir $(H8FW:.c=.rel)))
 test-h8rx: h8
 	$(PY) test_h8.py $(T)
 

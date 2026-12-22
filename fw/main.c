@@ -470,8 +470,10 @@ static void fill_ch(uint8_t i) __reentrant
         ch.tx_tone = tone_of(cfg.txt);
         b = band_of(ch.rx);
         ch.mode = CFGB[8] >> (3 + 2 * i) & 3;   // the VFO's MODE; 0: FM, or AM on AIR, 108 up to 137 MHz (137.000 too)
-        if (ch.mode > MOD_USB) ch.mode = 0;
+        if (ch.mode > MODE_MAX) ch.mode = 0;
+#ifdef HAS_AM
         if (!ch.mode && !b && ch.rx != 13700000UL) ch.mode = MOD_AM;
+#endif
         ch.narrow = cfg.narrow;
         ch.power = cfg.power;
         ch.groups = ch.bcl = 0;             // no busy lockout on a frequency (a channel loaded before left it set)
@@ -1554,7 +1556,7 @@ static void menu_change(int8_t d) __reentrant
     case M_GRP: case M_TOVFO: case M_NAME:   // the channel afresh: ch may be reversed or weather
         if (!sl_mem() || !chan_load(sl_chn())) { note = "MEMORY CHANNELS ONLY"; chime_no(); leave = 1; }
         else if (menu == M_GRP) groups_screen();
-        else if (menu == M_NAME) name_screen(0x0D40 + 8 * (sl_chn() - 1));
+        else if (menu == M_NAME) name_screen(EE_NAMES + EE_NAME_SZ * (sl_chn() - 1));
         else to_vfo();
         break;
     case M_LH: {
@@ -1959,8 +1961,7 @@ void leds(void) __reentrant
     if (tx) r = cfg.act + 1;
     else if (open && !alert) g = ((peek == PEEK_OTHER) ^ cfg.act) + 1;
     if ((rang || alert) && !tx && (uint8_t)now() < 20) g = r = 3;
-    LED_RXU = g & 1; LED_RXV = g >> 1;
-    LED_TXU = r & 1; LED_TXV = r >> 1;
+    LEDS(g, r);
 }
 
 // Peeks: every 0.5 s on a quiet radio, look at the other slot (dual watch) or the priority
@@ -2184,7 +2185,7 @@ static void doze(void)
 static uint8_t code_load(uint8_t n) __reentrant   // code n (0-7) to CODES + 8n, FF after its digits: its length
 {
     uint8_t i, z = 0, j = n << 3;
-    ee_read(0x1830 + (uint8_t)(n << 4), CODES + j, 7);
+    ee_read(EE_DTMF + (uint8_t)(n << 4), CODES + j, 7);
     for (i = 0; i < 7; i++) z |= CODES[j + i];
     for (i = 0; z && i < 7 && CODES[j] < 16; i++, j++) ;   // seven 0s: blank
     for (z = i; z < 8; z++, j++) CODES[j] = 0xFF;
@@ -2260,7 +2261,7 @@ static void codes_screen(void)
         else if (k == K_EXIT && n) CODES[j + n - 1] = 0xFF;
         else if (k == K_EXIT || k == K_MENU) {
             if (k == K_EXIT) code_load(lsel);   // nothing typed: as it was
-            else if (ee_write(0x1830 + (uint8_t)(lsel << 4), CODES + j, 7)) chime_ok(); else chime_no();
+            else if (ee_write(EE_DTMF + (uint8_t)(lsel << 4), CODES + j, 7)) chime_ok(); else chime_no();
             ed = 0; remote_req |= REQ_REDRAW;
         }
     }
@@ -2281,6 +2282,7 @@ static __xdata uint16_t id_at;              // up10 when it went
 
 static uint8_t tot_up(void) { uint8_t tt = tots[cfg.tot]; return tt && secs(&t_tx) >= tt; }   // TX TIMEOUT reached
 
+#ifdef RF_BK4819
 static uint8_t id_tone(uint8_t v) __reentrant   // REG_70's high byte (0xC0: tone 1 on at gain 0x40, stock's tone burst's; 0 off) | dots long. 1: PTT or TX TIMEOUT cut it
 {
     bk_write(0x70, (uint16_t)(v & 0xF0) << 8);
@@ -2313,6 +2315,9 @@ cut:
     dirty = 1;                              // ptt() turns the tone off and the mic back on
     return (uint8_t)(key_held - K_PTT) < 2;
 }
+#else
+static uint8_t call_id(void) { return 0; }  // the AT1846S's tone generator: with TX
+#endif
 
 static __bit tot_warned;
 // VOX: the chip finds a voice (BK_IRQ_VOXF) and loses it (BK_IRQ_VOXL; main). It keys the selected

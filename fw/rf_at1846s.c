@@ -89,8 +89,10 @@ enum { ON = 0x06, IDLE = 0x0E, RX = 0x2E, SQ = 0x08, MUTE = 0x80 };
 static uint8_t width;                       // REG_30's high byte: 0x70 wide, 0x40 narrow
 static uint8_t sq;                          // SQ, or 0 at level 0: the squelch stays open
 static uint8_t dcs;                         // REG_4E is set for DCS
+static uint8_t muted;                       // MUTE, or 0
+static uint8_t opens;                       // the squelch's opening level, 137 + dBm
 static void power(uint8_t lo) __reentrant { rf_write(0x30, (uint16_t)width << 8 | lo); }
-static void rx_on(void) { power(RX & ~SQ | sq); }
+static void rx_on(void) { power(RX & ~SQ | sq | muted); }
 
 void rf_init(void)
 {
@@ -103,7 +105,7 @@ void rf_init(void)
     rf_write(0x30, 0x40A6); delay_ms(100);
     rf_write(0x30, 0x4006); delay_ms(100);
     rf_write(0x1F, 0x5AA9);                 // GPIO0 puts out the tone match
-    width = 0x70; sq = SQ; dcs = 0;
+    width = 0x70; sq = SQ; dcs = 0; muted = 0;
 }
 
 void rf_freq(uint32_t f) __reentrant        // REG_29:2A count 62.5 Hz
@@ -113,17 +115,16 @@ void rf_freq(uint32_t f) __reentrant        // REG_29:2A count 62.5 Hz
     rf_write(0x2A, f);
 }
 
-// The DCS word: 0x800 | code, then 11 bits of Golay parity (TIA-603; generator 0xC75), as in bk4819.c.
-// Inverted, stock sets the unused 24th bit too.
-static uint32_t dcs_word(uint16_t t) __reentrant
+// The DCS word, as fw.h's bk_golay has it: 0x800 | code, then 11 bits of Golay parity (TIA-603; generator 0xC75).
+uint32_t bk_golay(uint16_t code) __reentrant
 {
-    uint16_t data = t & 0x1FF | 0x800, d = data, r = 0;
+    uint16_t data = code | 0x800, d = data, r = 0;
     for (uint8_t i = 12; i; i--, d <<= 1) {
         r <<= 1;
         if ((d ^ r) & 0x800) r ^= 0x475;
         r &= 0x7FF;
     }
-    return (data | (uint32_t)r << 12) ^ (t & 0x4000 ? 0xFFFFFFUL : 0);
+    return data | (uint32_t)r << 12;
 }
 
 // REG_5B, the CTCSS match (high byte) and unmatch (low) thresholds, go by the tone: 0B0A under 71.9 Hz, then one less in both bytes from each of these up.
@@ -135,7 +136,8 @@ static const __code uint16_t tone_steps[] = {719, 797, 885, 948, 1035, 1109, 123
 static void rx_tone(uint16_t t) __reentrant
 {
     if (t & 0x8000) {
-        uint32_t w = dcs_word(t);
+        uint32_t w = bk_golay(t & 0x1FF);
+        if (t & 0x4000) w ^= 0xFFFFFF;      // inverted: stock turns the unused 24th bit too
         rf_write(0x4A, 0x3480); rf_write(0x4D, 0x3480);
         rf_write(0x4B, w >> 16); rf_write(0x4C, w);
         rf_write(0x3A, width == 0x70 ? 0x44CA : 0x40CA);
@@ -157,6 +159,7 @@ static void rx_tone(uint16_t t) __reentrant
 void rf_tune(uint32_t f, uint8_t narrow, uint8_t level, uint16_t tone) __reentrant
 {
     uint8_t vhf = f < 30000000UL;
+    uint16_t q;
     narrow = narrow != 0;
     if (level > 9) level = 9;
     width = narrow ? 0x40 : 0x70;
@@ -167,7 +170,9 @@ void rf_tune(uint32_t f, uint8_t narrow, uint8_t level, uint16_t tone) __reentra
     rf_write(0x05, 0x8763);
     rf_freq(f);
     rf_write(0x48, sql48[narrow][level]);
-    rf_write(0x49, sql49[(uint8_t)(vhf << 1 | narrow)][level]);
+    q = sql49[(uint8_t)(vhf << 1 | narrow)][level];
+    opens = q >> 7;
+    rf_write(0x49, q);
     rf_write(0x63, 0x16AD);
     rf_write(0x60, 0x1EBD);
     rx_tone(tone);
@@ -182,11 +187,12 @@ void rf_hop(uint32_t f) __reentrant
     power(ON); rx_on();
 }
 
-void rf_mute(uint8_t on) __reentrant { if (on) power(RX & ~SQ | sq | MUTE); else rx_on(); }
+void rf_mute(uint8_t on) __reentrant { muted = on ? MUTE : 0; rx_on(); }
 void rf_sleep(void) { power(ON | MUTE); }
 void rf_wake(void) { power(RX & ~SQ | MUTE); rx_on(); }     // as stock's battery saver does
 
 uint8_t rf_sql_open(void) { return rf_read(0x1C) & 1; }
+uint8_t rf_sql_near(void) { return (uint8_t)(rf_read(0x1B) >> 8) >= opens; }
 uint8_t rf_tone_heard(void) { return RF_GPIO0; }            // REG_1F: GPIO0 = the tone match, both kinds
 int16_t rf_dbm(void) { return (int16_t)(rf_read(0x1B) >> 8) - 137; }
 uint8_t rf_noise(void) { return rf_read(0x1B); }

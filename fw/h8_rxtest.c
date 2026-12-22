@@ -36,7 +36,8 @@ static void hex4(uint16_t v) __reentrant
 static void tune(uint8_t how) __reentrant
 {
     radio_rx_path(freq >= 30000000UL);
-    if (how != 'r') mute = sleep = 0;       // the others turn the receiver back on
+    if (mute) rf_mute(mute = 0);
+    if (how != 'r') sleep = 0;              // the others turn the receiver back on
     if (how == 'f') rf_tune(freq, narrow, level, tone); else if (how == 'h') rf_hop(freq); else rf_freq(freq);
 }
 

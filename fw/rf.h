@@ -1,5 +1,5 @@
-// The RF chip, whichever a board has. So far only rf_at1846s.c (TD-H8) is behind this; the TD-H3's
-// bk4819.c keeps its bk_* names. Chip registers only: RF path switches and the amplifier are the board's.
+// rf_at1846s.c: the TD-H8's RF chip. The shared code calls it as fw.h's bk_*, through bk_at1846s.c.
+// Chip registers only: RF path switches and the amplifier are the board's.
 #ifndef RF_H
 #define RF_H
 
@@ -13,11 +13,13 @@ void rf_init(void);                         // blocks about 0.5 s; leaves the re
 void rf_tune(uint32_t f, uint8_t narrow, uint8_t level, uint16_t tone) __reentrant;
 void rf_hop(uint32_t f) __reentrant;        // another frequency, same bandwidth: RX off, retune, RX on
 void rf_freq(uint32_t f) __reentrant;       // the frequency registers alone
-void rf_mute(uint8_t on) __reentrant;
+void rf_mute(uint8_t on) __reentrant;       // kept through a tune or a hop
 void rf_sleep(void);                        // the receiver off; the channel is kept
 void rf_wake(void);
 uint8_t rf_sql_open(void);                  // a signal over the squelch, whatever its tone
+uint8_t rf_sql_near(void);                  // the level alone is at the squelch's opening point
 uint8_t rf_tone_heard(void);                // the tuned tone is there (no tone tuned: no meaning)
+uint32_t bk_golay(uint16_t code) __reentrant;
 int16_t rf_dbm(void);
 uint8_t rf_noise(void);                     // 0-255, lower is cleaner
 

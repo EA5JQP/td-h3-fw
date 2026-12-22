@@ -45,7 +45,11 @@ void uart_usb_fast(uint8_t speed) __reentrant;  // USB-C: USB_CLONE 38400, USB_R
 // The panel is BGR (seen on the radio 2026-11-03: amber showed blue). Packed here, not via
 // MADCTL, so the init sequence stays byte-identical to stock's.
 // Each part is cast: SDCC 4.5 folded RGB(42, 24, 0) to a signed char and stored 0xFFC5 (seen on the radio).
+#ifdef PANEL_RGB
+#define RGB(r, g, b) ((uint16_t)((uint16_t)((r) & 0xF8) << 8 | (uint16_t)((g) & 0xFC) << 3 | (uint16_t)((b) >> 3)))
+#else
 #define RGB(r, g, b) ((uint16_t)((uint16_t)((b) & 0xF8) << 8 | (uint16_t)((g) & 0xFC) << 3 | (uint16_t)((r) >> 3)))
+#endif
 #define BLACK  0x0000
 #define WHITE  0xFFFF
 #define GREY   RGB(120, 120, 120)
@@ -90,10 +94,15 @@ void remote_loader(void);                   // restart into the vendor loader (f
 uint8_t ee_read(uint16_t addr, __xdata uint8_t *buf, uint8_t n);   // 1 = ok
 uint8_t ee_write(uint16_t addr, const __xdata uint8_t *buf, uint8_t n);
 
-// bk4819.c
+// bk4819.c. On the TD-H8, bk_at1846s.c has the same calls, less these two: its registers are others.
+#ifdef RF_BK4819
 void bk_write(uint8_t reg, uint16_t v) __reentrant;
-#define TONE_HZ(hz) ((uint16_t)((hz) * 1032444UL / 100000))   // REG_71/72: a tone generator's pitch
 uint16_t bk_read(uint8_t reg) __reentrant;
+#define bk_settled() ((bk_read(0x63) & 0xFF) < 200)   // the glitch count, for rx_settled
+#else
+#define bk_settled() 0                      // nothing known to ask: rx_settled waits its 50 ms
+#endif
+#define TONE_HZ(hz) ((uint16_t)((hz) * 1032444UL / 100000))   // REG_71/72: a tone generator's pitch
 void bk_init(void);
 void bk_freq(uint32_t f) __reentrant;                  // 10 Hz units
 void bk_rx_on(void);

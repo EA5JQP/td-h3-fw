@@ -129,6 +129,22 @@ __sbit __at(0xDA) BK_SDA;    // P5.2  BK4819 3-wire bus
 __sbit __at(0xDB) BK_SCN;    // P5.3
 __sbit __at(0xDC) BK_SCK;    // P5.4
 __sbit __at(0xDD) URX_N;     // P5.5  UHF RX path, 0 = on
+
+// What the shared code needs to know of a board. boards/td-h8.h has the TD-H8's.
+#define RF_BK4819                           // bk4819.c drives the RF chip
+#define HAS_AM                              // the air band is AM unless told otherwise
+#define MODE_MAX MOD_USB                    // the last MOD_* the chip can receive
+#define TAIL_TONE 670                       // radio_tune's tone with none set: 67.0 Hz, for the 55 Hz tail detector
+#define EE_SDA_IN()  (P5TRIS &= ~0x01)
+#define EE_SDA_OUT() (P5TRIS |= 0x01)
+#define LEDS(g, r) do { LED_RXU = (g) & 1; LED_RXV = (g) >> 1; LED_TXU = (r) & 1; LED_TXV = (r) >> 1; } while (0)
+// Stock's EEPROM map, where the boards differ
+#define EE_NAMES   0x0D40                   // channel 1's name, 8 bytes
+#define EE_NAME_SZ 8                        // from one name to the next
+#define EE_USED    0x1900                   // channel-in-use bitmap, 25 bytes
+#define EE_SCAN    0x1920                   // scan-list bitmap, 25 bytes
+#define EE_DTMF    0x1830                   // DTMF code 1, 16 bytes apart
+#define CLONE_ID   0x5C                     // the sixth byte of the clone protocol's hello
 #endif
 __sbit __at(0xAF) EA;
 

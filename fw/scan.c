@@ -99,8 +99,17 @@ static void frame(void)                     // the title and key lines; 5's and 
 // at 11.5 ms, where the chip says settled (read 41), 8 dB. The retune takes 0.98 ms and a read 0.25:
 // EARLY reads, then bk_dbm_at's two RSSI reads, end at 7.5 ms, so a point takes ~8.5 ms instead of
 // 11.8. METER CAL as the home meter has it.
+#ifdef RF_BK4819
 #define EARLY 24
 #define RISE 19
+#define RF_FILTER() bk_read(0x43)
+#define RF_FILTER_SET(v) bk_write(0x43, v)
+#else                                       // the TD-H8's: not measured, so each point waits for the chip; one filter
+#define EARLY SETTLED
+#define RISE 0
+#define RF_FILTER() 0
+#define RF_FILTER_SET(v) ((void)(v))
+#endif
 __xdata int8_t sc_cal;                      // METER CAL (main.c sets it)
 static void look(uint8_t i)
 {
@@ -133,7 +142,7 @@ static __xdata uint16_t r43;
 static void hear(uint8_t on) __reentrant
 {
     sc.hear = on;
-    bk_write(0x43, on ? r43 : 0x0058);
+    RF_FILTER_SET(on ? r43 : 0x0058);
     if (on) bk_dbm_at(at(sc.cur), EARLY);   // tuned there (the next look retunes anyway)
     bk_af(on);
     AMP_ON = on;
@@ -187,8 +196,8 @@ uint32_t scope(uint32_t center, uint16_t st) __reentrant
     maps_ok = 0;                            // the screen buffer holds radio.c's bitmaps too (fw.h)
     bk_af(0);
     AMP_ON = 0;
-    r43 = bk_read(0x43);                    // the slot's RF filter, for 1's listening
-    bk_write(0x43, 0x0058);                 // narrowest RF filter (6.25 kHz): a strong station stays in its own column; leaving retunes
+    r43 = RF_FILTER();                      // the slot's RF filter, for 1's listening
+    RF_FILTER_SET(0x0058);                  // narrowest RF filter (6.25 kHz): a strong station stays in its own column; leaving retunes
     lcd_clear();
     xset(scr_buf, 0, (uint8_t)(2 * N + 10 + sizeof sc - 1));
     sc.base = 255;

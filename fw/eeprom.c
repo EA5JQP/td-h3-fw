@@ -2,8 +2,8 @@
 // push-pull and switched to input only to read ACK/data (P5TRIS bit 0).
 #include "fw.h"
 
-#define SDA_IN()  (P5TRIS &= ~0x01)
-#define SDA_OUT() (P5TRIS |= 0x01)
+#define SDA_IN()  EE_SDA_IN()
+#define SDA_OUT() EE_SDA_OUT()
 
 static void start(void)
 {
@@ -92,7 +92,7 @@ uint8_t ee_read(uint16_t a, __xdata uint8_t *buf, uint8_t n)
 
 uint8_t ee_write(uint16_t a, const __xdata uint8_t *buf, uint8_t n)
 {
-    if (a < 0x1939 && a + n > 0x1900) maps_ok = 0;   // radio.c's copy of the channel bitmaps is stale
+    if (a < EE_SCAN + 25 && a + n > EE_USED) maps_ok = 0;   // radio.c's copy of the channel bitmaps is stale
     while (n) {
         uint8_t k = 32 - (a & 31), ok, t;    // stay inside one 32-byte page
         if (k > n) k = n;

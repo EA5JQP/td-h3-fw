@@ -28,6 +28,27 @@ __sbit __at(0xC7) BT_ON;     // P4.7
 __sbit __at(0xD9) LAMP;      // P5.1
 __sbit __at(0xDB) AMP_ON;    // P5.3
 
+// What the shared code needs to know of a board, as hw.h has it for the TD-H3
+#ifndef NO_TX
+#error "the TD-H8 build is receive only so far: build it with -DNO_TX"
+#endif
+#define RF_AT1846S                          // bk_at1846s.c on rf_at1846s.c
+#define MODE_MAX MOD_FM                     // the chip has no AM or SSB
+#define TAIL_TONE 0                         // and no 55 Hz tail detector
+#define PANEL_RGB                           // the TD-H3's is BGR
+#define EE_SDA_IN()  (P4TRIS &= ~0x20)
+#define EE_SDA_OUT() (P4TRIS |= 0x20)
+#define LEDS(g, r) do { LED_RX = (g) != 0; LED_TX = (r) != 0; } while (0)   // one of each, whatever the slot
+// Stock H8's EEPROM map, from its own reads in the emulator and CHIRP's tdh8.py (less its 8-byte
+// ident). Channel records, FM presets and the power table are where the TD-H3 has them.
+#define EE_NAMES   0x0D40
+#define EE_NAME_SZ 16
+#define EE_USED    0x1A00
+#define EE_SCAN    0x1A20
+#define EE_DTMF    0x1E30
+#define CLONE_ID   0x1C                     // not the TD-H3's: its tools, which know another map, get no answer
+
+#ifndef FW_H                                // fw.h has these for the full firmware
 // boards/td-h8.c: these keep the names and meanings fw.h gives them on the TD-H3
 void t0_isr(void) __interrupt(1);           // SDCC emits the vectors only if main's file sees these
 void uart1_isr(void) __interrupt(6);
@@ -37,5 +58,7 @@ void delay_ms(uint16_t ms) __reentrant;
 int16_t uart_getc(void);                    // USB-C, 38400: -1 if nothing
 void uart_putc(uint8_t c);
 void radio_rx_path(uint8_t uhf) __reentrant;
+
+#endif
 
 #endif

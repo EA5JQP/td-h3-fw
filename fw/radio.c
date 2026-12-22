@@ -12,7 +12,7 @@ int8_t freq_cal;                            // TCXO trim, 0.1 ppm
 static uint8_t cal_ok;                      // the factory TX power table at EEPROM 0x1F50 is there
 
 #define MHZ(x) ((uint32_t)(x) * 100000UL)
-#define NAME(n) (0x0D38 + 8 * (n))          // channel n's name: 0x0D40 + 8 * (n - 1)
+#define NAME(n) (EE_NAMES - EE_NAME_SZ + EE_NAME_SZ * (n))   // channel n's name
 
 // Where this firmware will transmit: the services switched on in TX BANDS (tx_bands, set from cfg).
 // Everything else (aircraft, marine, public safety, government) is receive-only, no override.
@@ -77,7 +77,7 @@ static uint16_t tone(const __xdata uint8_t *b) __reentrant
 __bit maps_ok;
 static uint8_t maps(void)
 {
-    if (!maps_ok) maps_ok = ee_read(0x1900, used, 25) && ee_read(0x1920, list, 25);
+    if (!maps_ok) maps_ok = ee_read(EE_USED, used, 25) && ee_read(EE_SCAN, list, 25);
     return maps_ok;
 }
 
@@ -99,7 +99,7 @@ static void set_bit(uint16_t map, uint8_t n, uint8_t on) __reentrant
 // Scan list: stock's scan-add bitmap at 0x1920.
 uint8_t chan_in_scan(uint8_t n) __reentrant { return bit(list, n); }
 uint8_t chan_used(uint8_t n) __reentrant { return is_valid(n); }
-void chan_scan_toggle(uint8_t n) __reentrant { set_bit(0x1920, n, !chan_in_scan(n)); }
+void chan_scan_toggle(uint8_t n) __reentrant { set_bit(EE_SCAN, n, !chan_in_scan(n)); }
 
 uint8_t chan_free(void)                     // first unused channel, 0 if all 199 are taken
 {
@@ -149,8 +149,8 @@ uint8_t chan_save(uint8_t n)
     rec[15] = ch.groups;
     for (i = 0; i < 8 && ch.name[i]; i++) rec[16 + i] = ch.name[i];
     if (!rec_write(n) || !ee_write(NAME(n), rec + 16, 8)) return 0;
-    set_bit(0x1900, n, 1);
-    set_bit(0x1920, n, 1);
+    set_bit(EE_USED, n, 1);
+    set_bit(EE_SCAN, n, 1);
     return 1;
 }
 
@@ -170,7 +170,7 @@ uint8_t chan_delete(uint8_t n)
 {
     xset(rec, 0xFF, 16);
     if (!rec_write(n)) return 0;
-    set_bit(0x1900, n, 0);
+    set_bit(EE_USED, n, 0);
     return 1;
 }
 
@@ -190,8 +190,10 @@ uint8_t chan_load(uint8_t n)
     // The mode: bits 14.2 and 13.3 (MOD_*), unused by stock and CHIRP, ours only with our mark; 0 is FM, or AM on the
     // air band, 108-137 MHz (stock and CHIRP channels read so).
     ch.mode = (rec[13] & 3) == GRP_OURS ? rec[14] >> 2 & 1 | rec[13] >> 2 & 2 : 0;
-    if (ch.mode > MOD_USB) ch.mode = 0;     // 3: no such mode
+    if (ch.mode > MODE_MAX) ch.mode = 0;    // 3: no such mode
+#ifdef HAS_AM
     if (!ch.mode && ch.rx - MHZ(108) < MHZ(137 - 108)) ch.mode = MOD_AM;
+#endif
     name_read(NAME(n), ch.name);
     return 1;
 }
@@ -249,7 +251,7 @@ void rx_unsettle(void) { t_tuned = now(); settled = 0; }
 
 uint8_t rx_settled(void)
 {
-    if (!settled && ((bk_read(0x63) & 0xFF) < 200 || (uint16_t)(now() - t_tuned) >= 10)) settled = 1;
+    if (!settled && (bk_settled() || (uint16_t)(now() - t_tuned) >= 10)) settled = 1;
     return settled;
 }
 
@@ -263,7 +265,7 @@ void radio_tune(void)
     radio_rx_path(!vhf);
     bk_freq(trim(ch.rx));
     bk_mode(ch.mode, ch.narrow);
-    bk_tone(ch.rx_tone ? ch.rx_tone : tail ? 670 : ssb ? 0 : TONE_1050); // no RX tone: CTCSS on at 67.0 Hz (DualTachyon, Apache-2.0: bk4819.c) for the tail detector
+    bk_tone(ch.rx_tone ? ch.rx_tone : tail ? TAIL_TONE : ssb ? 0 : TONE_1050); // no RX tone: CTCSS on at 67.0 Hz (DualTachyon, Apache-2.0: bk4819.c) for the tail detector
     bk_squelch(sql_level, vhf, ch.narrow);
     bk_rx_on();
     bk_dtmf_on(tail);
@@ -327,6 +329,7 @@ uint8_t radio_tx(uint8_t on) __reentrant
         return 1;
     }
 #endif
+#ifdef RF_BK4819
     if (!(bk_opt & BKO_NOTAIL)) {           // stock 0xCCCB: lets other radios close their squelch cleanly
         bk_write(0x50, 0xBB20);             // mic muted
         if (ch.tx_tone & TONE_DCS) { bk_write(0x07, 2775); bk_write(0x51, 0x9040); }
@@ -335,6 +338,7 @@ uint8_t radio_tx(uint8_t on) __reentrant
         else { bk_write(0x51, 0x903E); bk_write(0x07, 0x046F); }   // 55 Hz: 0x046F = 55 x 20.64888
         delay_ms(250);
     }
+#endif
     apc(0);
     delay_ms(20);
     radio_tune();

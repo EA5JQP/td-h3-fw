@@ -193,6 +193,20 @@ TIDRADIO's own map (as nicsure tabulated it in `H3.xlsx`), confirmed by stock re
 | 0x1FC0-0x1FEF | this firmware's settings (`cfg` in `main.c`, magic 0xAD; `group` is a mask of scan groups): small settings share bytes 0x1FC2-0x1FC9 (`tools/budget.py` counts the free bytes and bits); 0xAB and 0xAC blocks are moved over on boot (0xAC: POWER 0 low, 1 high, 2 ULP becomes 1, 3, 0), an out-of-range value gets its default, an older or bad magic loads defaults |
 | **0x1FF0** | **stock's "initialized" magic 0x85 — never written** |
 
+**The TD-H8's map differs** (`fw/boards/td-h8.h`; from stock H8 V3.2's own reads in the emulator, and CHIRP `tdh8.py`).
+Channel records, the TX power table and the 0x85 magic are where the TD-H3 has them, and CHIRP has the FM presets there too. Not these:
+
+| TD-H3 | TD-H8 | Contents |
+|---|---|---|
+| 0x0D40 + 8·(n-1) | 0x0D40 + **16**·(n-1) | channel names |
+| 0x1830 | 0x1E30 | DTMF codes 1-8 (CHIRP only) |
+| 0x1900 / 0x1920 | 0x1A00 / 0x1A20 | channel-valid / scan-list bitmap (scan list: CHIRP only) |
+| 0x1940 | 0x1B70 | FM preset-used bitmap (CHIRP only) |
+| 0x1950 / 0x1960 | 0x1B50 / 0x1B60 | VFO A / B |
+
+Both radios give the same clone ident, `P31183`, so it can't tell them apart. The hello can: its sixth byte is `1C` on
+the TD-H8, `5C` on the TD-H3. Keep it so: a TD-H3 image restored to a TD-H8 would scramble its memory.
+
 ## Clone protocol (38400 8N1)
 
 `PVOJH\x5C\x14` → `06`; `02` → 8-byte ident (`P31183\xFF\xFF` TD-H3, `P31184` GMRS, `P31185` HAM); `06` → `06`; `R AH AL 20` → `W AH AL 20` + 32 data + sum8; `W AH AL 20` + 32 data + sum8 → `06`; `E` → `06`. Blocks are 32-byte aligned. Sources: nicsure's `protocol.txt`, CHIRP `tdh8.py` `_read_block`/`_write_block`, and stock's handler. Facts only: `fw/clone.c` and `tools/tdh3` are our own code.

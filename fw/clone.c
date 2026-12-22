@@ -9,7 +9,7 @@
 // protocol is served on UART0 at 9600: stock's BT receive path expects this hello.
 #include "fw.h"
 
-static const __code uint8_t hello[7] = {0x50, 0x56, 0x4F, 0x4A, 0x48, 0x5C, 0x14};
+static const __code uint8_t hello[7] = {0x50, 0x56, 0x4F, 0x4A, 0x48, CLONE_ID, 0x14};
 static const __code uint8_t ident[8] = {'P', '3', '1', '1', '8', '3', 0xFF, 0xFF};
 
 static uint8_t link, bt;                    // port that last spoke; Bluetooth enabled
