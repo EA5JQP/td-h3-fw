@@ -2,7 +2,13 @@
 // D/C on P0.6, reset on P0.7, CS tied low. The init sequence is the one stock sends.
 #include "fw.h"
 
+#ifdef BOARD_TD_H8      // a 160 x 128 panel, landscape: the 128 x 128 screen in its middle
+#define X_OFS 16
+#define MADCTL 0x60
+#else
 #define X_OFS 32        // stock's column window starts at 32 with MADCTL 0xA0
+#define MADCTL 0xA0
+#endif
 
 #define SPI(b) do { SPSR = 0; SPDR = (b); while (!(SPSR & 0x80)) ; } while (0)
 static void spi(uint8_t b) __reentrant { SPI(b); }
@@ -26,7 +32,7 @@ static const __code uint8_t init_seq[] = {
     0xC3, 2, 0x8D, 0xEA,
     0xC4, 2, 0x8D, 0xEE,
     0xC5, 1, 0x1A,
-    0x36, 1, 0xA0,
+    0x36, 1, MADCTL,
     0xE0, 16, 0x03, 0x1B, 0x09, 0x0E, 0x32, 0x2D, 0x28, 0x2C, 0x2B, 0x29, 0x30, 0x3B, 0x00, 0x01, 0x02, 0x10,
     0xE1, 16, 0x03, 0x1B, 0x09, 0x0E, 0x32, 0x2E, 0x28, 0x2C, 0x2B, 0x28, 0x31, 0x3C, 0x00, 0x00, 0x02, 0x10,
     0x3A, 1, 0x05,
@@ -48,7 +54,11 @@ void lcd_init(void) __reentrant
         cmd(*p++);
         for (uint8_t n = *p++; n; n--) SPI(*p++);   // inline: a call to spi() saves every register
     }
+#ifdef BOARD_TD_H8
+    lcd_clear();                            // the margins too
+#else
     lcd_fill(0, 0, W, H, c_bg);            // the theme's background (main loads the theme first)
+#endif
     cmd(0x29);                              // display on
     delay_ms(50);
 }
@@ -60,7 +70,7 @@ void lcd_sleep(uint8_t s) __reentrant { cmd(s ? 0x10 : 0x11); }
 
 void window(uint8_t x, uint8_t y, uint8_t w, uint8_t h) __reentrant
 {
-    span(0x2A, x + X_OFS, x + X_OFS + w - 1);
+    span(0x2A, (uint8_t)(x + X_OFS), (uint8_t)(x + X_OFS + w - 1));
     span(0x2B, y, y + h - 1);
     cmd(0x2C);
 }
@@ -139,7 +149,19 @@ uint8_t lcd_text_bg(uint8_t x, uint8_t y, const char *s, uint8_t scale, uint16_t
 }
 #endif
 void lcd_fillp(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint8_t i) __reentrant { lcd_fill(x, y, w, h, pal[i]); }
+#ifdef BOARD_TD_H8
+void lcd_clear(void)
+{
+    uint8_t m = mirror;
+    lcd_fillp(0, 0, W, H, P_BG);
+    mirror = 0;                             // a watching computer knows of 128 columns
+    lcd_fillp((uint8_t)-X_OFS, 0, X_OFS, H, P_BG);   // the margins: the panel's columns 0-15 and 144-159
+    lcd_fillp(W, 0, X_OFS, H, P_BG);
+    mirror = m;
+}
+#else
 void lcd_clear(void) { lcd_fillp(0, 0, W, H, P_BG); }
+#endif
 uint8_t lcd_text(uint8_t x, uint8_t y, const char *s, uint8_t scale, uint8_t fg) __reentrant   // fg: a P_* index; P_KEYS: a key line
 {
     if (fg == P_KEYS) { keys_text(x, y, (const __code char *)s); return 0; }

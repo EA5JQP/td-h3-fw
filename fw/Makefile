@@ -72,22 +72,31 @@ test: all rxonly
 # TD-H8 (boards/td-h8.*): so far a receive-only test program for its AT1846S driver, over USB-C.
 #   make h8        -> build/td-h8-rxtest.bin. It has no transmit code.
 #   make test-h8rx -> build it and run fw/test_h8.py
-H8SRC = h8_rxtest.c boards/td-h8.c rf_at1846s.c
+H8SRC = h8_rxtest.c boards/td-h8.c rf_at1846s.c eeprom.c
 h8: build/td-h8-rxtest.bin
-build/td-h8-rxtest.bin: $(H8SRC) rf.h hw.h boards/td-h8.h Makefile
+build/td-h8-rxtest.bin: $(H8SRC) rf.h fw.h hw.h boards/td-h8.h Makefile
 	@mkdir -p build/td-h8-rxtest
 	@for f in $(H8SRC); do $(SDCC) $(CFLAGS) -I. -DBOARD_TD_H8 -DNO_TX -c $$f -o build/td-h8-rxtest/ || exit 1; done
 	$(SDCC) $(CFLAGS) $(addprefix build/td-h8-rxtest/,$(notdir $(H8SRC:.c=.rel))) -o build/td-h8-rxtest/fw.ihx
 	@grep -Eq '00000000 +l_XINIT' build/td-h8-rxtest/fw.map || { echo "initialized XDATA found: use plain assignments"; exit 1; }
 	$(MAKEBIN) -s 63488 -p build/td-h8-rxtest/fw.ihx $@
 	@echo "$@: $$(stat -c %s $@) bytes"
-#   make h8-objs   -> compiles the shared code for the TD-H8 and lists what it still lacks to link
-H8FW = main.c radio.c scan.c clone.c remote.c eeprom.c glyphs.c tones.c help.c bk_at1846s.c rf_at1846s.c boards/td-h8.c
+#   make h8fw      -> build/td-h8-rx.bin, the whole firmware for the TD-H8, receive only
+#   make test-h8fw -> build it and run fw/test_h8fw.py
+H8FW = main.c sys.c lcd.c keys.c radio.c scan.c clone.c remote.c eeprom.c glyphs.c tones.c help.c bk_at1846s.c \
+       rf_at1846s.c boards/td-h8-io.c
 H8CDEFS := $(shell python3 ../tools/asmcheck.py defs 0 "")   # all C: the asm is for the TD-H3's pins
-h8-objs: build/version
-	@mkdir -p build/td-h8
-	@printf '%s\n' $(H8FW) | xargs -P 4 -I @ $(SDCC) $(filter-out $(CDEFS),$(CFLAGS)) $(H8CDEFS) -DNO_TX -I. -DBOARD_TD_H8 -c @ -o build/td-h8/
-	@python3 ../tools/undef51.py $(addprefix build/td-h8/,$(notdir $(H8FW:.c=.rel)))
+H8FLAGS = $(filter-out $(CDEFS),$(CFLAGS)) $(H8CDEFS) -DNO_TX -I. -DBOARD_TD_H8
+h8fw: build/td-h8-rx.bin
+build/td-h8-rx.bin: $(H8FW) fw.h rf.h hw.h boards/td-h8.h build/version Makefile
+	@mkdir -p build/td-h8-rx
+	@printf '%s\n' $(H8FW) | xargs -P 4 -I @ $(SDCC) $(H8FLAGS) -c @ -o build/td-h8-rx/
+	$(SDCC) $(H8FLAGS) $(addprefix build/td-h8-rx/,$(notdir $(H8FW:.c=.rel))) -o build/td-h8-rx/fw.ihx
+	@grep -Eq '00000000 +l_XINIT' build/td-h8-rx/fw.map || { echo "initialized XDATA found: use plain assignments"; exit 1; }
+	$(MAKEBIN) -s 63488 -p build/td-h8-rx/fw.ihx $@
+	@echo "$@: $$(stat -c %s $@) bytes of 63488"
+test-h8fw: h8fw
+	$(PY) test_h8fw.py $(T)
 test-h8rx: h8
 	$(PY) test_h8.py $(T)
 
@@ -144,4 +153,4 @@ bump:
 clean:
 	rm -rf build
 
-.PHONY: all rxonly cref asm test h8 test-h8 test-h8rx budget screenshots demo wiki bump clean
+.PHONY: all rxonly cref asm test h8 h8fw test-h8 test-h8rx test-h8fw budget screenshots demo wiki bump clean

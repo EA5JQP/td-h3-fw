@@ -53,6 +53,7 @@ __sfr __at(0xEE) SPDR;
 #define P34CFG    XREG(0xF034)
 #define P32CFG    XREG(0xF032)
 #define P35CFG    XREG(0xF035)
+#define P40CFG    XREG(0xF040)
 #define P41CFG    XREG(0xF041)
 #define PWMCON    XREG(0xF120)
 #define PWMOE     XREG(0xF121)
@@ -135,6 +136,12 @@ __sbit __at(0xDD) URX_N;     // P5.5  UHF RX path, 0 = on
 #define HAS_AM                              // the air band is AM unless told otherwise
 #define MODE_MAX MOD_USB                    // the last MOD_* the chip can receive
 #define TAIL_TONE 670                       // radio_tune's tone with none set: 67.0 Hz, for the 55 Hz tail detector
+#define BATT_AIN 8                          // P3.4
+#define BOARD_NAME "TD-H3"
+#define VFO_A 14652000UL                    // the 2 m calling frequency, slot A's when reset
+#define HIDDEN(i) 0                         // menu items the board hasn't got: none
+#define HID_UNDER(i) 0                      // how many of them come before item i
+#define NHIDDEN 0
 #define EE_SDA_IN()  (P5TRIS &= ~0x01)
 #define EE_SDA_OUT() (P5TRIS |= 0x01)
 #define LEDS(g, r) do { LED_RXU = (g) & 1; LED_RXV = (g) >> 1; LED_TXU = (r) & 1; LED_TXV = (r) >> 1; } while (0)

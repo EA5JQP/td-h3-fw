@@ -63,6 +63,7 @@ void udelay(void)
     while (--i) ;
 }
 
+#ifndef BOARD_TD_H8                         // boards/td-h8-io.c has its lights
 static void pwm_duty(uint8_t bit, uint8_t duty) __reentrant
 {
     PWMCNTE &= ~bit;
@@ -73,6 +74,7 @@ void backlight(uint8_t duty) __reentrant { pwm_duty(1, duty); }
 void key_light(uint8_t duty) __reentrant { pwm_duty(4, duty); }
 void apc(uint8_t duty) __reentrant { pwm_duty(2, duty); }
 void torch_pwm(uint8_t duty) __reentrant { pwm_duty(0x20, duty); }
+#endif
 
 void beep(uint16_t r, uint8_t n) __reentrant   // BEEP (fw.h) works out r and n when it compiles
 {
@@ -83,6 +85,7 @@ void beep(uint16_t r, uint8_t n) __reentrant   // BEEP (fw.h) works out r and n 
     TCON |= 0x40;                           // TR1
 }
 
+#ifndef BOARD_TD_H8
 // Voice chip U4 (stock 0xED16 then 0xDE41): clock P4.2, data P3.6, shared with the RDA5807,
 // whose own clock stays still meanwhile. Start: both low 20 ms, clock high 10 ms. Then the prompt
 // byte MSB first, data set while the clock is low, taken as it rises. Stock adds 0x50 for its
@@ -99,11 +102,14 @@ void voice(uint8_t n) __reentrant
     }
     VOICE_SCK = 0; FM_SDA = 0;
 }
+#endif
 
 // P3.4 = AIN8. Divider and reference are not on the schematic page we read;
 // 2058 uV/count makes stock's bar thresholds (raw 3106/3492/3789) land at 6.4/7.2/7.8 V.
 // ponytail: MENU -> BATT CAL trims it per radio; for another board, measure the pack with a meter and adjust BATT_UV_PER_COUNT.
+#ifndef BATT_UV_PER_COUNT                   // a board's own is in its header
 #define BATT_UV_PER_COUNT 2058UL
+#endif
 uint16_t batt_mv(void)
 {
     uint8_t t = 200;
@@ -206,11 +212,15 @@ void uart_put(uint8_t port, uint8_t c) __reentrant
 void sys_init(void)
 {
     EA = 0;
+#ifdef BOARD_TD_H8
+    ports_init();
+#else
     // Ports exactly as stock: RF paths off (active-low high), amp off, beep low.
     P0TRIS = 0xFF; P1TRIS = 0xDD; P2TRIS = 0xC6; P3TRIS = 0xEF; P4TRIS = 0xFE; P5TRIS = 0xFD;
     P34CFG = 1;                             // battery sense is analog
     P0UP = 0x0F; P2UP = 0xC0;               // keypad rows (keys.c); stock leaves them off
     P0 = 0x0F; P1 = 0x1A; P2 = 0x40; P3 = 0x00; P4 = 0xB1; P5 = 0x20;  // P1.4 high: font ROM deselected
+#endif
 
     CKCON = (CKCON & 0x1F) | 0xE0;          // longest watchdog period
     TA = 0xAA; TA = 0x55; WDCON |= 0x02;
@@ -222,6 +232,7 @@ void sys_init(void)
     TCON |= 0x10;                           // TR0
     IE |= 0x0A;                             // ET0, ET1
 
+#ifndef BOARD_TD_H8                         // no PWM there while it can't transmit
     // PWM1 -> P4.1 APC, PWM0 -> P2.2 backlight; period 200.
     P41CFG = 5; PWMCON = 0; PWMOE |= 2; PWM01PSC = 5; PWMLOADEN |= 2; PWMPINV &= ~2;
     PWM1DIV = 0; PWMCNTM |= 2; PWMP1H = 0; PWMP1L = 200; PWMD1H = 0; PWMD1L = 0; PWMCNTE |= 2;
@@ -238,9 +249,10 @@ void sys_init(void)
     // radio, 2026-11-30, ran PWM2-5 and 0 in turn at 25%: only PWM2 dimmed the keypad).
     P32CFG = 5; PWMOE |= 4; PWM23PSC = 1; PWMLOADEN |= 4; PWMPINV &= ~4;
     PWM2DIV = 0; PWMCNTM |= 4; PWMP2H = 0; PWMP2L = 200; PWMD2H = 0; PWMD2L = 0; PWMCNTE |= 4;
+#endif
 
     ADCON0 = 0;
-    ADCON1 = 0x08 | 0x60 | 0x80;            // AIN8, clock, enable
+    ADCON1 = BATT_AIN | 0x60 | 0x80;        // the battery's input, clock, enable
     ADCLDO = 0xA0;
 
     uart_init();

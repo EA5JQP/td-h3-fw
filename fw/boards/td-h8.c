@@ -10,6 +10,8 @@ void t0_isr(void) __interrupt(1)            // Fsys/12 = 4 MHz: 20000 counts = 5
     ticks++;
 }
 
+void t1_isr(void) __interrupt(3) { }         // fw.h names it; T1 never runs here
+
 uint16_t now(void)
 {
     uint16_t t;
@@ -37,6 +39,12 @@ void uart1_isr(void) __interrupt(6)
         if ((uint8_t)(rx_in - rx_out) < sizeof rx) rx[rx_in++ & 15] = c;   // full: dropped
     }
     if (SCON1 & 0x02) { SCON1 &= ~0x02; tx_done = 1; }
+}
+
+void udelay(void)
+{
+    volatile uint8_t i = 6;
+    while (--i) ;
 }
 
 int16_t uart_getc(void)

@@ -14,6 +14,7 @@
 // Rows are never driven high, so no key shorts a driven row to a grounded column.
 #include "fw.h"
 
+#ifndef BOARD_TD_H8                         // boards/td-h8-io.c has its key_scan
 static const __code uint8_t map[6][4] = {   // [row][column bits >> 1: L3, L2, L1, two keys]
     {K_MENU, K_UP, K_EXIT}, {K_NONE, K_DOWN, K_NONE}, {K_1, K_2, K_3},
     {K_4, K_5, K_6}, {K_7, K_8, K_9}, {K_STAR, K_0, K_HASH},
@@ -65,6 +66,7 @@ uint8_t key_scan(void)
     if (g & 1) return K_SIDE2;
     return k;
 }
+#endif
 
 uint8_t key_held;
 static uint8_t last, same, long_sent;

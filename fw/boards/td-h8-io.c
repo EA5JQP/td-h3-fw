@@ -1,0 +1,70 @@
+// TD-H8: what sys.c, keys.c and fm.c do with the TD-H3's own pins. Receive only: nothing here can turn a
+// transmit path or the PA's bias on.
+#include "fw.h"
+
+void ports_init(void)
+{
+    // Latches first, so no pin glitches as it becomes an output: RF paths off (active low), amplifier,
+    // beeper, lamp, Bluetooth and backlight off, P0.2 (APC, the PA's bias) low, the panel selected.
+    P0 = 0x08; P1 = 0xFA; P2 = 0x10; P3 = 0x7F; P4 = 0x36; P5 = 0x00;
+    P0TRIS = 0xFC; P1TRIS = 0x0D; P2TRIS = 0x7E; P3TRIS = 0x60; P4TRIS = 0xFE; P5TRIS = 0x3A;
+    P40CFG = 1;                             // battery sense is analog
+}
+
+void backlight(uint8_t duty) __reentrant { LCD_BL = duty != 0; }    // on or off: stock never dims it
+void torch_pwm(uint8_t duty) __reentrant { LAMP = duty != 0; }      // the same for the flashlight
+void key_light(uint8_t duty) __reentrant { (void)duty; }
+void apc(uint8_t duty) __reentrant { (void)duty; }                  // P0.2 stays low
+void voice(uint8_t n) __reentrant { (void)n; }                      // ponytail: not looked at yet
+
+void fm_off(void) { }                       // ponytail: the BK1080 comes later; it powers up off
+uint8_t fm_mode(__xdata uint16_t *khz100, uint8_t wx) { (void)khz100; (void)wx; return 0; }
+
+// Keypad: rows P1.7-P1.4, columns P3.4-P3.0 pulled up on the board. Stock drives all four rows; here
+// only the one scanned is an output, at 0, so two keys in a column never short a high row to a low one.
+//        P3.4   P3.3  P3.2  P3.1  P3.0
+// P1.7   MENU    1     4     7     VFO
+// P1.6   UP      2     5     8     (BL)
+// P1.5   DOWN    3     6     9     A/B
+// P1.4   EXIT    *     0     #
+// The flashlight and side keys close P1.7 and P1.6 onto one column at once: P3.4, P3.3 and P3.2.
+// PTT is P1.1, which is also USB-C's receive line.
+static const __code uint8_t map[4][5] = {
+    {K_MENU, K_1, K_4, K_7, K_EXIT}, {K_UP, K_2, K_5, K_8, K_NONE},   // V/M on both VFO and EXIT
+    {K_DOWN, K_3, K_6, K_9, K_HASH}, {K_EXIT, K_STAR, K_0, K_HASH, K_NONE},
+};
+uint8_t ptt_ok, ptt_key;                    // as keys.c has them
+
+static uint8_t ptt_down(void)               // low all of 0.4 ms and more: a byte from the computer isn't
+{
+    for (uint8_t i = 120; i; i--) { if (PTT_N) return 0; udelay(); }
+    return 1;
+}
+
+uint8_t key_scan(void)
+{
+    static __data uint8_t speed;
+    uint8_t c, r, m, both = 0xFF, k = K_NONE;
+    c = remote ? (loader_armed ? USB_LOADER : USB_REMOTE) : USB_CLONE;   // to rkey: as in keys.c
+    if (c != speed) {
+        uart_usb_fast(speed = c);
+        if (!remote) mirror = loader_armed = 0;
+    }
+    if (remote) { remote_tick(); remote_poll(); if (rkey) return rkey; }
+    P1 &= 0x0F;
+    for (r = 0, m = 0x80; r < 4; r++, m >>= 1) {
+        P1TRIS = P1TRIS & 0x0F | m;
+        udelay(); udelay();
+        c = ~P3 & 0x1F;
+        if (r < 2) both &= c;
+        for (uint8_t i = 0; c; i++, c = c << 1 & 0x1F) if (c & 0x10) k = map[r][i];
+    }
+    P1TRIS &= 0x0F;
+    if (both & 0x1C) k = both & 0x10 ? K_SIDE2 : both & 8 ? K_SIDE1 : K_NONE;   // ponytail: side key 2 has no job yet
+    c = ptt_down();
+    if (!c && k != K_SIDE1) ptt_ok = 1;
+    else if (!ptt_ok) return K_NONE;        // still held from power-on
+    if (c && loader_armed) remote_loader();
+    ptt_key = c && k < K_PTT ? k : K_NONE;
+    return c ? K_PTT : k;
+}

@@ -138,6 +138,28 @@ def test_squelch_and_tones():
     assert c.rf.regs[0x30] == 0x7026, 'level 0 leaves the squelch on'
 
 
+def test_eeprom_dump():
+    import random
+    from h8backup import parse
+    ee = bytearray(random.Random(1).randbytes(8192))
+    c = Board(open(FW, 'rb').read(), ee)
+    c.uart_baud = 38400
+    assert c.run(8_000_000, until=lambda: b'1C=' in c.uart_out)
+    del c.uart_out[:]
+    c.uart_in += b'e'
+    for _ in range(60):                     # not until=: searching 20 KB at every instruction takes minutes
+        c.run(1_000_000)
+        if b'e 1FE0' in c.uart_out[-400:]: break
+    c.run(1_000_000)
+    assert parse(c.uart_out.decode()) == bytes(ee) and c.ee.writes == []
+    bad = c.uart_out.decode().replace('e 0100 ', 'e 0100 F', 1)
+    try:
+        parse(bad)
+    except ValueError:
+        return
+    assert 0, 'a damaged line was accepted'
+
+
 def test_ctcss_steps():
     """REG_5B at both ends of each range of standard tones, as stock was seen to write it for all 38."""
     c = boot()

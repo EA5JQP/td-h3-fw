@@ -314,7 +314,7 @@ static void item_set(uint8_t i, uint8_t v) __reentrant
 static void slot_reset(uint8_t i)   // VFO on the 2 m (A) or 70 cm (B) calling frequency
 {
     __xdata slot_t *x = &cfg.s[i];
-    x->vfo = i ? 44600000UL : 14652000UL; x->mem = 0; x->chn = 1;
+    x->vfo = i ? 44600000UL : VFO_A; x->mem = 0; x->chn = 1;
 }
 
 static uint8_t nxt(uint8_t n, int8_t d) __reentrant { return chan_next(n, d, 0, 0); }
@@ -1070,6 +1070,18 @@ static void menu_value(uint8_t i) __reentrant   // into the back half of buf, bu
 // <like this> and UP/DOWN change it until MENU or V/M; an action (value ">") starts. V/M goes back.
 #define MROWS 6
 #define M_ACT(i) ((i) >= M_GLINK && (i) <= M_DEL || (i) == M_PC || (uint8_t)((i) - M_DTMF) < 2)   // DTMF CODES, CALL ID
+#ifdef MENU_HIDES
+// What the TD-H8 has no part for, or not yet (docs/DEVELOPING.md). Items keep their numbers.
+static const __code uint8_t hidden_items[] = {M_ATT, M_COMP, M_NAR, M_MODE, M_TAIL, M_MIC, M_VOX, M_VOXD, M_DTMF, M_CALL,
+    M_FF, M_FM, M_WXM, M_DIM, M_BRIGHT, M_KEYL, M_WX};      // in the menu's order
+static uint8_t hid_under(uint8_t i) __reentrant
+{
+    uint8_t n = 0;
+    while (n < sizeof hidden_items && hidden_items[n] < i) n++;
+    return n;
+}
+static uint8_t menu_hidden(uint8_t i) __reentrant { return hid_under(i + 1) != hid_under(i); }
+#endif
 static uint8_t mlast;
 static __bit medit;                       // the selected item's value is being changed
 
@@ -1138,8 +1150,8 @@ static void draw_menu(void) __reentrant     // rows paint their own background: 
 {
     uint8_t s = 0, i = 0, p, y;
     while (s < NSEC - 1 && sfirst[s + 1] <= menu) s++;
-    p = menu + s + 1;                       // the cursor's row in the list, headings included
-    p = p < MROWS / 2 ? 0 : p > NROW - 1 - MROWS / 2 ? NROW - MROWS : p - MROWS / 2;   // the first row shown
+    p = menu + s + 1 - HID_UNDER(menu);     // the cursor's row in the list, headings included
+    p = p < MROWS / 2 ? 0 : p > NROW - NHIDDEN - 1 - MROWS / 2 ? NROW - NHIDDEN - MROWS : p - MROWS / 2;   // the first row shown
     mlast = menu;
     u2s(buf + 26, menu + 1, 2); buf[28] = '/'; buf[29] = '0' + M_N / 10; buf[30] = '0' + M_N % 10; buf[31] = 0;   // "12/45"
     if (entry_n) { buf[26] = entry[0]; buf[27] = '-'; }   // the first digit of an item number
@@ -1148,6 +1160,9 @@ static void draw_menu(void) __reentrant     // rows paint their own background: 
     text_pad = 2;                           // the rows' bands 12 px tall, 15 px apart
     for (s = 0, y = 15; y < 15 + 15 * MROWS; ) {
         uint8_t h = s < NSEC && i == sfirst[s];
+#ifdef MENU_HIDES
+        if (!h && HIDDEN(i)) { i++; continue; }
+#endif
         if (p) p--;
         else {
             menu_row(h ? 0x80 | s : i, y);
@@ -1683,6 +1698,9 @@ static void menu_jump(void)                 // the item number typed in the menu
 {
     uint8_t n = entry_value();
     entry_n = 0;
+#ifdef MENU_HIDES
+    if (n && HIDDEN(n - 1)) n = 0;
+#endif
     if (n && n <= M_N) menu = n - 1; else chime_no();
     draw_menu();
 }
@@ -1748,6 +1766,9 @@ static void scan_stop(void)
 
 static void on_long(uint8_t k) __reentrant
 {
+#ifdef MENU_HIDES
+    if (k == K_7 || k == K_8 || k == K_HASH) { chime_no(); return; }   // FREQ FIND, FM, weather
+#endif
     switch (k) {
     case K_MENU: scan_stop(); if ((saving = chan_free())) { entry_n = 0; dirty = 1; } else chime_no(); break;   // save what it stopped on
     case K_EXIT:                            // scan list in/out; while scanning, off it for good (Kenwood's lockout)
@@ -1818,7 +1839,13 @@ static void on_key(uint8_t k) __reentrant
         entry_n = 0;
         if (UPDOWN(k)) {
             if (medit) menu_change(DIR(k));
-            else { menu = wrap(menu, LIST_D(k), M_N); draw_menu(); }
+            else {
+                menu = wrap(menu, LIST_D(k), M_N);
+#ifdef MENU_HIDES
+                while (HIDDEN(menu)) menu = wrap(menu, LIST_D(k), M_N);
+#endif
+                draw_menu();
+            }
         } else if (k == K_MENU && M_ACT(menu)) menu_change(1);
         else if (k == K_MENU && menu != M_VER || k == K_EXIT && medit) { medit ^= 1; draw_menu(); }
         else if (k == K_EXIT) { menu = 0xFF; lcd_clear(); retune(); }
@@ -2411,7 +2438,7 @@ static void splash(void) __reentrant
 {
     static const __code uint8_t brace[8] = {0, 3, 2, 1, 0, 1, 2, 3};   // the X braces' offset in quarters of the half width
     static const __code uint8_t fade[8] = {P_ACC, P_ACC, P_ACC, P_DIM, P_DIM, P_DIM, P_BAR, P_BAR};   // a ring's colour by step
-    static const __code label_t l[] = {{34, 88, 2, P_FG, "TD-H3"}, {25, 106, 1, P_ACC, "open firmware"}, {(W - 6 * (sizeof VERSION - 1)) / 2, 118, 1, P_DIM, VERSION}};
+    static const __code label_t l[] = {{34, 88, 2, P_FG, BOARD_NAME}, {25, 106, 1, P_ACC, "open firmware"}, {(W - 6 * (sizeof VERSION - 1)) / 2, 118, 1, P_DIM, VERSION}};
     uint8_t y, w, j;
     lcd_fillp(16, 80, 96, 1, P_DIM);
     for (y = 79; y >= 16; y--) {            // the mast, row by row: legs, X braces, a rung every 8 rows

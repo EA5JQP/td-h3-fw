@@ -35,6 +35,15 @@ __sbit __at(0xDB) AMP_ON;    // P5.3
 #define RF_AT1846S                          // bk_at1846s.c on rf_at1846s.c
 #define MODE_MAX MOD_FM                     // the chip has no AM or SSB
 #define TAIL_TONE 0                         // and no 55 Hz tail detector
+#define BATT_AIN 12                         // P4.0
+#define BATT_UV_PER_COUNT 3115UL            // 7970 mV read 2559, measured on one radio
+#define BOARD_NAME "TD-H8"
+#define VFO_A 14550000UL                    // the 2 m calling frequency outside the Americas
+#define MENU_HIDES                          // main.c menu_hidden: items this board hasn't got
+#define HIDDEN(i) menu_hidden(i)
+#define HID_UNDER(i) hid_under(i)
+#define NHIDDEN hid_under(M_N)
+void ports_init(void);                      // td-h8-io.c
 #define PANEL_RGB                           // the TD-H3's is BGR
 #define EE_SDA_IN()  (P4TRIS &= ~0x20)
 #define EE_SDA_OUT() (P4TRIS |= 0x20)
@@ -51,10 +60,12 @@ __sbit __at(0xDB) AMP_ON;    // P5.3
 #ifndef FW_H                                // fw.h has these for the full firmware
 // boards/td-h8.c: these keep the names and meanings fw.h gives them on the TD-H3
 void t0_isr(void) __interrupt(1);           // SDCC emits the vectors only if main's file sees these
+void t1_isr(void) __interrupt(3);
 void uart1_isr(void) __interrupt(6);
 void sys_init(void);
 uint16_t now(void);                         // 5 ms ticks
 void delay_ms(uint16_t ms) __reentrant;
+void udelay(void);
 int16_t uart_getc(void);                    // USB-C, 38400: -1 if nothing
 void uart_putc(uint8_t c);
 void radio_rx_path(uint8_t uhf) __reentrant;

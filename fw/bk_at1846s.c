@@ -1,7 +1,7 @@
 // fw.h's bk_* calls on the TD-H8's AT1846S, so main.c, radio.c and scan.c are the TD-H3's own. The BK4819
 // takes a channel in pieces; here bk_freq, bk_mode, bk_tone and bk_squelch keep theirs and bk_rx_on
 // writes them all.
-// Not here yet, answered with "nothing": DTMF, VOX, tone scan, chimes and the mic level. Never: AM, SSB,
+// Not here yet, answered with "nothing": DTMF, VOX, tone scan and the mic level. Never: AM, SSB,
 // the 1050 Hz weather alert, the 55 Hz tail, the frequency counter, the attenuator and the compander.
 #include "fw.h"
 #include "rf.h"
@@ -41,6 +41,15 @@ uint16_t bk_ctcss_measured(void) { return 0; }
 uint32_t bk_dcs_measured(void) { return 0; }
 void bk_fscan(uint8_t on) __reentrant { (void)on; }
 uint32_t bk_fscan_result(void) { return 0; }
-uint8_t bk_chime(const __code note_t *s) { (void)s; return 0; }
-void chime_no(void) { }
-void chime_ok(void) { }
+
+// ponytail: single beeps on the MCU's own tone pin for the BK4819's composed sounds
+uint8_t bk_chime(const __code note_t *s)
+{
+    if (s == snd_click) BEEP(1500, 15);
+    else if (s == snd_no) BEEP(400, 150);
+    else if (s == snd_ok) BEEP(1800, 80);
+    else { BEEP(1200, 200); if (s == snd_hello) delay_ms(600); }   // main.c's boot waits for this one
+    return 1;
+}
+void chime_no(void) { bk_chime(snd_no); }
+void chime_ok(void) { bk_chime(snd_ok); }

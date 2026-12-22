@@ -12,7 +12,7 @@ How to build, emulate, test and reverse-engineer this firmware. Hardware facts l
 | `tools/asmdiff.py` | calls each asm function and its C original with the same inputs and compares (Assembly) |
 | `tools/emu51.py` | 8051 core (`MCU`) plus TD-H3 peripheral models (`CPU`) |
 | `tools/emu_h8.py` | the TD-H8 board on the same core: AT1846S, 160x128 screen, keypad; `make -C fw test-h8` checks it |
-| `tools/undef51.py` | what a set of SDCC .rel files still lacks to link; `make -C fw h8-objs` runs it on the shared code built for the TD-H8 |
+| `tools/h8backup.py` | saves a TD-H8's whole EEPROM, through the receive test (`make -C fw h8`) running on it |
 | `tools/dis51.py` | disassembler with CMS8S6990 SFR names |
 | `tools/stockcalls.py` | constant arguments at every call of a stock function |
 | `tools/schpins.py` | chip pin to net map from the schematic PDF |
@@ -343,6 +343,27 @@ pdftoppm -f 2 -l 2 -r 288 -png "TD-H3 sch.pdf" p2                         # chec
 
 The HARDWARE.md pin table came from `schpins.py` and was then checked against stock's port
 init values. Crop the rendered page to read a region by eye.
+
+## TD-H8
+
+The same MCU with other pins, an AT1846S for the BK4819 and a 160 x 128 screen. Receive only so far: the
+build refuses to compile without `-DNO_TX`. Not run on a radio yet, only in `tools/emu_h8.py`.
+
+- `make -C fw h8`: `build/td-h8-rxtest.bin`, a small receive test over USB-C (keys at the top of
+  `fw/h8_rxtest.c`), which also reads the EEPROM out for `tools/h8backup.py`. `make -C fw test-h8rx` tests it.
+- `make -C fw h8fw`: `build/td-h8-rx.bin`, the whole firmware. `make -C fw test-h8fw` tests it.
+
+`hw.h` and `boards/td-h8.h` say what differs. `boards/td-h8-io.c` has the pins' work, `rf_at1846s.c` the RF chip,
+and `bk_at1846s.c` gives it the `bk_*` calls the shared code makes. The TD-H3 images must stay byte-identical when
+only the TD-H8 changes: compare them with `VER` fixed.
+
+Menu items left out (`hidden_items`, main.c; the others keep their numbers): AM and SSB, attenuator, compander,
+6.25 kHz, tail tone, FREQ FIND and the weather alert, which the AT1846S can't do or isn't known to; BRIGHTNESS, DIM
+and KEY LIGHT, as the backlight only goes on and off; FM radio, VOX, DTMF, CALL ID and mic gain, to come.
+
+`tdh3`'s channel, settings and restore commands know the TD-H3's EEPROM map only. The TD-H8 answers another hello
+(HARDWARE.md, EEPROM), so they can't reach it. `tdh3 firmware flash FILE` doesn't use that; `tdh3 update` would
+install the TD-H3's firmware.
 
 ## SDCC traps
 
