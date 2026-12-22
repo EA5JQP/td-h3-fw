@@ -152,6 +152,7 @@ __sbit __at(0xDD) URX_N;     // P5.5  UHF RX path, 0 = on
 #define EE_NAME_SZ 8                        // from one name to the next
 #define EE_USED    0x1900                   // channel-in-use bitmap, 25 bytes
 #define EE_SCAN    0x1920                   // scan-list bitmap, 25 bytes
+#define EE_FMUSED  0x1940                   // FM presets in use, a bit each
 #define EE_DTMF    0x1830                   // DTMF code 1, 16 bytes apart
 #define CLONE_ID   0x5C                     // the sixth byte of the clone protocol's hello
 #endif

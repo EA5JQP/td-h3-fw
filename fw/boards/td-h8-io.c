@@ -25,9 +25,6 @@ void apc(uint8_t duty) __reentrant { PWMCNTE &= ~2; PWMD1L = duty; PWMCNTE |= 2;
 #endif
 void voice(uint8_t n) __reentrant { (void)n; }                      // ponytail: not looked at yet
 
-void fm_off(void) { }                       // ponytail: the BK1080 comes later; it powers up off
-uint8_t fm_mode(__xdata uint16_t *khz100, uint8_t wx) { (void)khz100; (void)wx; return 0; }
-
 // Keypad: rows P1.7-P1.4, columns P3.4-P3.0 pulled up on the board. Stock drives all four rows; here
 // only the one scanned is an output, at 0, so two keys in a column never short a high row to a low one.
 //        P3.4   P3.3  P3.2  P3.1  P3.0
@@ -68,11 +65,11 @@ uint8_t key_scan(void)
         for (uint8_t i = 0; c; i++, c = c << 1 & 0x1F) if (c & 0x10) k = map[r][i];
     }
     P1TRIS &= 0x0F;
-    if (both & 0x1C) k = both & 0x10 ? K_SIDE2 : both & 8 ? K_SIDE1 : K_NONE;   // ponytail: side key 2 has no job yet
+    if (both & 0x1C) k = both & 0x10 ? K_SIDE2 : both & 8 ? K_SIDE1 : K_NONE;   // K_SIDE2: the flashlight. ponytail: side key 2 alone has no job yet
     c = ptt_down();
     if (!c && k != K_SIDE1) ptt_ok = 1;
     else if (!ptt_ok) return K_NONE;        // still held from power-on
     if (c && loader_armed) remote_loader();
-    ptt_key = K_NONE;                       // ponytail: no DTMF from the AT1846S yet, so none is shown as sent
+    ptt_key = !c ? K_NONE : both & 4 ? K_SK2 : k;              // with PTT only: side key 1 (slot B) hides the keys on its two rows
     return c ? K_PTT : k;
 }

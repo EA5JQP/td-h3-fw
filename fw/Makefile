@@ -83,7 +83,7 @@ build/td-h8-rxtest.bin: $(H8SRC) rf.h fw.h hw.h boards/td-h8.h Makefile
 	@echo "$@: $$(stat -c %s $@) bytes"
 #   make h8fw      -> the whole firmware for the TD-H8: build/td-h8.bin, and build/td-h8-rx.bin, receive only
 #   make test-h8fw -> build them and run fw/test_h8fw.py
-H8FW = main.c sys.c lcd.c keys.c radio.c scan.c clone.c remote.c eeprom.c glyphs.c tones.c help.c bk_at1846s.c \
+H8FW = main.c sys.c lcd.c keys.c radio.c scan.c clone.c remote.c eeprom.c glyphs.c tones.c help.c fm.c bk_at1846s.c \
        rf_at1846s.c boards/td-h8-io.c
 H8CDEFS := $(shell python3 ../tools/asmcheck.py defs 0 "")   # all C: the asm is for the TD-H3's pins
 H8FLAGS = $(filter-out $(CDEFS),$(CFLAGS)) $(H8CDEFS) $(H8RX) -I. -DBOARD_TD_H8

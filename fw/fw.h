@@ -173,6 +173,9 @@ extern uint16_t bk_vox;                     // VOX: the level that finds a voice
 uint16_t bk_irq(void);                      // the interrupts since the last call, or 0
 char bk_dtmf(void);
 extern const __code char dtmf_chars[];     // "0123456789ABCD*#": DTMF code n's character                         // the digit, after BK_IRQ_DTMF
+#ifdef BOARD_TD_H8                          // bk_dtmf_tx past the digits: the repeater tone, CALL ID's, and silence between its dots
+enum { DT_1750 = 16, DT_800, DT_NONE };
+#endif
 void bk_dtmf_tx(uint8_t d) __reentrant;   // while transmitting: DTMF digit d (0-9, A-D 10-13, * 14, # 15) on, over 15 off
 uint8_t bk_am_gain(int16_t dbm) __reentrant;   // AM: gain off in steps on strong signals; returns the dB off
 void bk_sleep(void);
@@ -185,6 +188,7 @@ enum { K_NONE, K_0, K_1, K_2, K_3, K_4, K_5, K_6, K_7, K_8, K_9,
 #endif
        K_PTT, K_SIDE1, K_SIDE2 };
 #ifdef BOARD_TD_H8
+#define K_SK2 0x40                          // side key 2, in ptt_key only
 #define K_SLOT K_AB                         // the other slot
 #define K_LOCK K_HASH                       // held: KEY LOCK on or off, as printed on the keypad
 #else
@@ -254,7 +258,11 @@ void bcd_put(__xdata uint8_t *b, uint32_t v, uint8_t n) __reentrant;
 // One buffer for the full-screen modes, which never run together: the scope's bars, PC LINK's
 // block, the FM screen's presets, text and auto-preset scores (fm.c, the largest). Outside them radio.c keeps its channel bitmaps (0-49) and record
 // (50-73) here, so each mode clears maps_ok as it starts. None of them loads or saves a channel.
+#ifdef BOARD_TD_H8
+#define SCR_BUF 286                         // auto presets': 80 and a score for each of 206 channels
+#else
 #define SCR_BUF (W + 52)                    // the scope's: 180
+#endif
 extern __xdata uint8_t scr_buf[SCR_BUF];
 uint32_t scope(uint32_t center, uint16_t step) __reentrant;   // spectrum scope, returns the picked frequency or 0
 void heard_put(uint32_t f, uint8_t c) __reentrant;   // main.c: f (memory channel c, 0: none) to LAST HEARD's top

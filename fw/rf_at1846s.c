@@ -83,7 +83,7 @@ static void table(const __code uint8_t *t, uint8_t n) __reentrant   // n: bytes
     for (; n; n -= 3, t += 3) rf_write(t[0], (uint16_t)t[1] << 8 | t[2]);
 }
 
-// REG_30: bits 13:12 the channel width (11 = 25 kHz, 00 = 12.5), 7 mute, 6 TX, 5 RX, 3 squelch, 2 chip on,
+// REG_30: bits 13:12 the channel width (11 = 25 kHz, 00 = 12.5), 7 mute, 6 TX, 5 RX, 4 VOX, 3 squelch, 2 chip on,
 // 1 calibrate. Every write but rf_tx's and rf_tx_end's goes through here with one of these, so nothing else can set TX.
 enum { ON = 0x06, IDLE = 0x0E, RX = 0x2E, SQ = 0x08, MUTE = 0x80 };
 static uint8_t width;                       // REG_30's high byte: 0x70 wide, 0x40 narrow
@@ -91,7 +91,9 @@ static uint8_t sq;                          // SQ, or 0 at level 0: the squelch 
 static uint8_t dcs;                         // REG_4E is set for DCS
 static uint8_t muted;                       // MUTE, or 0
 static uint8_t opens;                       // the squelch's opening level, 137 + dBm
-static void power(uint8_t lo) __reentrant { rf_write(0x30, (uint16_t)width << 8 | lo); }
+static uint16_t src;                        // REG_3A while receiving, and with the microphone on the air
+uint16_t rf_vox;                            // REG_64, the VOX levels (open at 13:7, closed under 6:0); 0 = off
+static void power(uint8_t lo) __reentrant { rf_write(0x30, (uint16_t)width << 8 | lo | (rf_vox ? 0x10 : 0)); }
 static void rx_on(void) { power(RX & ~SQ | sq | muted); }
 
 void rf_init(void)
@@ -105,7 +107,9 @@ void rf_init(void)
     rf_write(0x30, 0x40A6); delay_ms(100);
     rf_write(0x30, 0x4006); delay_ms(100);
     rf_write(0x1F, 0x5AA9);                 // GPIO0 puts out the tone match
-    width = 0x70; sq = SQ; dcs = 0; muted = 0;
+    rf_write(0x57, 0x1C00); rf_write(0x79, 0x1E3C);     // no tone generator
+    rf_write(0x7A, 0xA018);                 // the DTMF decoder on
+    width = 0x70; sq = SQ; dcs = 0; muted = 0; rf_vox = 0;
 }
 
 void rf_freq(uint32_t f) __reentrant        // REG_29:2A count 62.5 Hz
@@ -140,7 +144,7 @@ static void rx_tone(uint16_t t) __reentrant
         if (t & 0x4000) w ^= 0xFFFFFF;      // inverted: stock turns the unused 24th bit too
         rf_write(0x4A, 0x3480); rf_write(0x4D, 0x3480);
         rf_write(0x4B, w >> 16); rf_write(0x4C, w);
-        rf_write(0x3A, width == 0x70 ? 0x44CA : 0x40CA);
+        rf_write(0x3A, src = width == 0x70 ? 0x44CA : 0x40CA);
         rf_write(0x4E, 0x2402);
         rf_write(0x5B, 0x0507);
         dcs = 1;
@@ -148,7 +152,7 @@ static void rx_tone(uint16_t t) __reentrant
     }
     rf_write(0x4A, t ? t * 10 : 0x157C); rf_write(0x4D, 0x157C);
     if (dcs) { rf_write(0x4E, 0x2602); dcs = 0; }   // back to CTCSS: what stock leaves there after it transmits
-    rf_write(0x3A, 0x40C3);
+    rf_write(0x3A, src = 0x40C3);
     if (t) {
         uint8_t n = 10;
         for (uint8_t i = 0; i < sizeof tone_steps / 2; i++) if (t >= tone_steps[i]) n--;
@@ -175,6 +179,7 @@ void rf_tune(uint32_t f, uint8_t narrow, uint8_t level, uint16_t tone) __reentra
     rf_write(0x49, q);
     rf_write(0x63, 0x16AD);
     rf_write(0x60, 0x1EBD);
+    if (rf_vox) { rf_write(0x64, rf_vox); rf_write(0x03, 0x2B51); rf_write(0x24, 0x0001); }
     rx_tone(tone);
     table(rx_tab, sizeof rx_tab);
     power(ON); rx_on();
@@ -182,7 +187,8 @@ void rf_tune(uint32_t f, uint8_t narrow, uint8_t level, uint16_t tone) __reentra
 
 #ifndef NO_TX
 // Stock's order and values. REG_4E: which tone goes out; REG_59: the voice's deviation (bits 15:6) and the tone's.
-static const __code uint8_t tx_tab[] = {0x41,0x47,0x0F, 0x44,0x0E,0xDD, 0x58,0x84,0x0D};
+uint8_t rf_mic;                             // REG_41's low byte, the microphone's gain: stock's MIC GAIN, 15 unless set
+static const __code uint8_t tx_tab[] = {0x44,0x0E,0xDD, 0x58,0x84,0x0D};
 static const __code uint8_t tx_tab2[] = {0x59,0x07,0x4E, 0x54,0x2A,0x18, 0x63,0x3F,0xFF, 0x40,0x00,0x31};
 void rf_tx(uint32_t f, uint16_t tone) __reentrant
 {
@@ -198,11 +204,36 @@ void rf_tx(uint32_t f, uint16_t tone) __reentrant
         rf_write(0x4A, 0x3480);
         rf_write(0x4B, w >> 16); rf_write(0x4C, w);
     } else if (tone) rf_write(0x4A, tone * 10);
+    rf_write(0x41, 0x4700 | rf_mic);
     table(tx_tab, sizeof tx_tab);
     power(0x46);                            // TX on
     table(tx_tab2, sizeof tx_tab2);
     delay_ms(100);
     rf_write(0x59, wide ? d ? 0x0BC8 : 0x0B4D : d ? 0x0A89 : 0x0A8E);
+}
+
+// The tone generators to the air in the microphone's place: a and b in Hz x 10, b 0 for one tone, both 0 for
+// silence. REG_3A bits 14:12 pick what goes out: 4 the microphone, 1 and 2 the tones, 3 both. Stock's DTMF writes.
+static const __code uint8_t tone_tab[] = {0x57,0x1C,0x01, 0x44,0x00,0x55, 0x7A,0x20,0x4B, 0x3A,0x00,0xC1};
+static const __code uint8_t tone_tab2[] = {0x79,0xD9,0x32, 0x7A,0xE0,0x4B, 0x7B,0x00,0x3F};
+void rf_tones(uint16_t a, uint16_t b) __reentrant
+{
+    table(tone_tab, sizeof tone_tab);
+    if (!a) return;
+    rf_write(0x35, a); rf_write(0x36, b ? b : a);
+    rf_write(0x41, 0x070C); rf_write(0x58, 0x8085);
+    rf_write(0x3A, b ? 0x30C1 : 0x10C1);
+    table(tone_tab2, sizeof tone_tab2);
+}
+
+// Back to the microphone, every register as rf_tx had it: stock leaves other gains (0A, 44) and filters (58) behind.
+static const __code uint8_t voice_tab[] = {0x44,0x00,0x55, 0x7A,0x20,0x4B, 0x3A,0x00,0xC1, 0x79,0x1E,0x3C, 0x57,0x1C,0x00};
+void rf_voice(void)
+{
+    table(voice_tab, sizeof voice_tab);
+    rf_write(0x3A, src);
+    rf_write(0x41, 0x4700 | rf_mic);
+    table(tx_tab, sizeof tx_tab);
 }
 
 void rf_tx_end(void)
@@ -212,6 +243,7 @@ void rf_tx_end(void)
     rf_write(0x30, 0x7846);
     delay_ms(250);
     rf_write(0x0A, 0x7A00);
+    rf_write(0x7A, 0xA018);                 // the DTMF decoder back on
 }
 #endif
 
@@ -226,6 +258,9 @@ void rf_mute(uint8_t on) __reentrant { muted = on ? MUTE : 0; rx_on(); }
 void rf_sleep(void) { power(ON | MUTE); }
 void rf_wake(void) { power(RX & ~SQ | MUTE); rx_on(); }     // as stock's battery saver does
 
+uint8_t rf_dtmf(void) { return rf_read(0x7E); }             // bit 4 while a digit is heard, 3:0 the digit (14 *, 15 #)
+uint8_t rf_voice_on(void) { return rf_read(0x1C) & 2; }     // VOX: the microphone hears a voice
+uint16_t rf_mic_level(void) { return rf_read(0x1A); }       // the voice level, in both bytes (bk_mic)
 uint8_t rf_sql_open(void) { return rf_read(0x1C) & 1; }
 uint8_t rf_sql_near(void) { return (uint8_t)(rf_read(0x1B) >> 8) >= opens; }
 uint8_t rf_tone_heard(void) { return RF_GPIO0; }            // REG_1F: GPIO0 = the tone match, both kinds

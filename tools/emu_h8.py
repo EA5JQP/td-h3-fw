@@ -8,8 +8,7 @@
     open('shot.png', 'wb').write(png(cpu.lcd))
 
 Models: AT1846S 3-wire bus, 160x128 LCD, AT24C64, keypad and PTT, battery ADC, both UARTs, and the
-levels of the RF switches, amplifier, LEDs and lamp (levels()). The BK1080 (FM broadcast) isn't here
-yet: nothing answers on its bus.
+levels of the RF switches, amplifier, LEDs and lamp (levels()), and the BK1080 (FM broadcast: cpu.fm).
 
 Pins, from the H8's pin list: LCD D/C P0.7 (A0), CS P0.6; AT1846S LE P2.4, SDA P2.5, SCK P2.6, its GPIO0
 (tone match) P2.7; EEPROM SCL P4.4, SDA P4.5; keypad rows P1.7-P1.4 (outputs), columns P3.4-P3.0; PTT P1.1.
@@ -44,6 +43,9 @@ class AT1846S:
         self.tone = None            # optional fn(freq_10hz) -> received tone: CTCSS in 0.1 Hz, or
                                     # DCS as 0x8000 | [0x4000 inverted] | its 9-bit code
         self.open = False
+        self.voice = False          # VOX hears a voice (REG_1C bit 1, the only bit that keys stock's VOX)
+        self.mic = 0                # REG_1A, the voice level
+        self.dtmf = None            # the digit heard, 0-15 (14 *, 15 #)
 
     def freq(self):                 # 10 Hz units: REG_29:2A counts 62.5 Hz
         return (self.regs.get(0x29, 0) << 16 | self.regs.get(0x2A, 0)) * 25 // 4
@@ -85,9 +87,13 @@ class AT1846S:
         if reg == 0x1B:
             n = self.noise(self.freq()) if self.noise else 10 if self.rssi() > 20 else 60
             return self.rssi() << 8 | n
-        if reg == 0x1C:             # flags: 0 signal, 1 none, 9 CTCSS 1 match
+        if reg == 0x1A:
+            return self.mic
+        if reg == 0x7E:             # the DTMF decoder, on with REG_7A bit 15: 4 a digit, 3:0 which
+            return 0x10 | self.dtmf if self.dtmf is not None and self.regs.get(0x7A, 0) & 0x8000 else 0
+        if reg == 0x1C:             # flags: 0 signal, 1 voice (VOX on), 9 CTCSS 1 match
             ctcss = self.regs.get(0x4E, 0) >> 9 & 3 != 2 and self.tone_match()
-            return (0x0200 if ctcss else 0) | (1 if self.squelch() else 2)
+            return (0x0200 if ctcss else 0) | self.squelch() | (2 if self.voice and self.regs.get(0x30, 0) & 0x10 else 0)
         return self.regs.get(self.page(reg), 0)
 
     def page(self, reg):            # REG_7F = 1 turns to the AGC table's page
@@ -114,6 +120,54 @@ class AT1846S:
         self.bits, self.n, self.out = 0, 0, None
 
 
+class BK1080:
+    """The FM broadcast chip on its 2-wire bus: address 0x80, register << 1 | read, then 16-bit registers in
+    turn. Its supply is a pin of the AT1846S (REG_1F bits 11:10 = 3). rssi: fn(100 kHz) -> dB."""
+    def __init__(self, rf):
+        self.rf, self.regs, self.writes, self.rssi = rf, {}, [], lambda f: 5
+        self.scl = self.sda = self.out = 1
+        self.buf = None
+
+    @property
+    def power(self):
+        return self.rf.regs.get(0x1F, 0) >> 10 & 3 == 3
+
+    @property
+    def playing(self):                      # 100 kHz, or None: off, disabled or never tuned
+        r3 = self.regs.get(3, 0)
+        return (r3 & 0x3FF) + 760 if self.power and self.regs.get(2, 0) & 0x41 == 1 and r3 & 0x8000 else None
+
+    def read(self, reg):
+        return max(0, min(127, self.rssi(self.playing))) if reg == 0x0A and self.playing else self.regs.get(reg, 0)
+
+    def lines(self, scl, sda):
+        if not self.power:
+            self.regs, self.out = {}, 1
+        if scl and self.scl and sda != self.sda:
+            self.buf, self.n, self.v = (None if sda else []), 0, 0
+            self.out = 1
+        elif self.buf is not None and scl and not self.scl:
+            self.n += 1
+            if self.n <= 8: self.v = self.v << 1 | sda
+            else: self.nack = sda
+        elif self.buf is not None and not scl and self.scl and self.n:
+            rd = len(self.buf) >= 2 and self.buf[1] & 1
+            if self.n == 9:
+                self.buf.append(self.v); self.n = self.v = 0
+                b = self.buf
+                if len(b) >= 4 and not len(b) % 2 and not b[1] & 1 and b[0] == 0x80 and self.power:
+                    r = (b[1] >> 1) + len(b) // 2 - 2
+                    self.regs[r] = b[-2] << 8 | b[-1]
+                    self.writes.append((r, self.regs[r]))
+                rd = len(b) >= 2 and b[1] & 1
+                if rd and self.nack and len(b) > 2: rd = 0
+                if rd:
+                    i = len(b) - 2
+                    self.byte = self.read((b[1] >> 1) + i // 2) >> (0 if i % 2 else 8) & 0xFF
+            self.out = self.byte >> (7 - self.n) & 1 if rd and self.n < 8 and self.power else 0 if self.n == 8 and not rd else 1
+        self.scl, self.sda = scl, sda
+
+
 def dcs_word(t):
     """The 23-bit word REG_4B:4C take for a DCS code: 0x800 | code, Golay (0xC75) parity in bits 22:12.
     The programming guide's example: D023 is 0x76, 0x3813."""
@@ -136,6 +190,7 @@ class H8(MCU):
     def __init__(self, code=b'', eeprom=None):
         super().__init__(code, eeprom)
         self.rf = AT1846S()
+        self.fm = BK1080(self.rf)
         self.rf_sda = 1
         self._sck = 0
 
@@ -143,6 +198,7 @@ class H8(MCU):
         v = 0xFF
         if port == 0xA0:
             if not self.rf_sda: v &= ~0x20
+            if not self.fm.out: v &= ~0x04
             if not self.rf.gpio0(): v &= ~0x80
         elif port == 0xC0:
             if not self.ee.drive: v &= ~0x20
@@ -159,6 +215,7 @@ class H8(MCU):
     def pins(self, a):
         if a == 0xA0 or a == 0xA2:
             p, sck = self.sfr[0xA0], self.sfr[0xA0] >> 6 & 1
+            self.fm.lines(p >> 3 & 1, p >> 2 & 1 if self.sfr[0xA2] & 4 else self.fm.out)
             if p & 0x10:
                 self.rf.deselect()
                 self.rf_sda = 1

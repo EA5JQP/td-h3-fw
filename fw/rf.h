@@ -24,6 +24,14 @@ uint8_t rf_tone_heard(void);                // the tuned tone is there (no tone 
 // squelch (0.25 s, still transmitting); rf_tune then ends it. Neither exists in a NO_TX build.
 void rf_tx(uint32_t f, uint16_t tone) __reentrant;
 void rf_tx_end(void);
+// Transmitting: one or two tones (Hz x 10) in the microphone's place, both 0 for silence; and the microphone back.
+void rf_tones(uint16_t a, uint16_t b) __reentrant;
+void rf_voice(void);
+extern uint8_t rf_mic;                      // the microphone's gain, 0-31: set before rf_tx
+extern uint16_t rf_vox;                     // VOX levels for REG_64, 0 = off (rf_init's): set before rf_tune
+uint8_t rf_voice_on(void);                  // VOX hears a voice
+uint16_t rf_mic_level(void);
+uint8_t rf_dtmf(void);                      // bit 4 while a digit is heard, bits 3:0 which
 uint32_t bk_golay(uint16_t code) __reentrant;
 int16_t rf_dbm(void);
 uint8_t rf_noise(void);                     // 0-255, lower is cleaner

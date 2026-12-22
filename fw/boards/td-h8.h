@@ -12,6 +12,8 @@ __sbit __at(0x87) LCD_CD;    // P0.7  0 = command
 __sbit __at(0x90) LED_TX;    // P1.0
 __sbit __at(0x91) PTT_N;     // P1.1  shared with UART1 RX
 __sbit __at(0x92) LED_RX;    // P1.2
+__sbit __at(0xA2) FM_SDA;    // P2.2  BK1080
+__sbit __at(0xA3) FM_SCL;    // P2.3
 __sbit __at(0xA4) RF_LE;     // P2.4  AT1846S 3-wire bus, 0 = selected
 __sbit __at(0xA5) RF_SDA;    // P2.5
 __sbit __at(0xA6) RF_SCK;    // P2.6
@@ -62,6 +64,7 @@ void ports_init(void);                      // td-h8-io.c
 #define EE_USED    0x1A00
 #define EE_SCAN    0x1A20
 #define EE_DTMF    0x1E30
+#define EE_FMUSED  0x1B70
 #define CLONE_ID   0x1C                     // not the TD-H3's: its tools, which know another map, get no answer
 
 #ifndef FW_H                                // fw.h has these for the full firmware

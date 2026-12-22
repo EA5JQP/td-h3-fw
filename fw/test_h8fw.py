@@ -241,14 +241,14 @@ def test_menu():
         if menu() == first: break
         seen.append(menu())
     seen.append(first)
-    hidden = {1, 2, 3, 5, 12, 14, 15, 16, 17, 18, 19, 28, 29, 30, 36, 37, 38, 44}   # main.c hidden_items, by the enum
+    hidden = {1, 2, 3, 5, 12, 14, 28, 30, 36, 37, 38, 44}   # main.c hidden_items, by the enum
     assert set(seen) == set(range(54)) - hidden, sorted(set(range(54)) - hidden ^ set(seen))
     shot(c, 'menu_end')
     press(c, '2'); press(c, '9')            # FREQ FIND's number: refused
     assert menu() not in hidden
     press(c, 'EXIT')
     assert menu() == 0xFF
-    for k in ('7', '8', '#'):
+    for k in ('7', '#'):
         longpress(c, k)
     assert menu() == 0xFF and awake(c), 'a hidden tool opened from its key'
 
@@ -283,7 +283,7 @@ def test_no_air_band():                     # nothing under 137 MHz is tuned: ty
     c.run(25_000_000)
     press(c, '2'); c.run(15_000_000)
     press(c, 'EXIT'); c.run(3_000_000)
-    assert c.rf.freq() == 13700000, c.rf.freq()
+    assert c.run(10_000_000, until=lambda: c.rf.freq() == 13700000), c.rf.freq()     # dual watch looks at B too
     press(c, 'VFO'); assert c.rf.freq() == 14550000, c.rf.freq()   # channel 1
     press(c, 'UP'); assert c.rf.freq() == 44610000, c.rf.freq()    # over 2, to 12
     press(c, '2'); press(c, 'MENU')
@@ -512,6 +512,137 @@ def test_tx_side_and_timeout():             # side key 1 answers on B; TX TIMEOU
     c.run(10_000_000); assert not c.rf.tx_on and not c.duty(), 'the timeout did not unkey it'
     c.run(6_000_000); assert not c.rf.tx_on, 'keyed again with PTT still down'
     assert c.sp_max < 0xE0, 'stack to %02X' % c.sp_max
+
+
+STATIONS = {903: 30, 963: 48, 964: 41, 1000: 25, 1041: 38}      # 96.4: 96.3 heard beside itself
+BK_INIT = [0x0008, 0x1080, 0x0201, 0, 0x40C0, 0x0A5F, 0x002E, 0x02FF, 0x5B11, 0, 0x411E, 0, 0xCE00, 0, 0, 0x1000, 0x3197, 0x8000,
+           0x13FF, 0x9852, 0, 0, 8, 0, 0x51E1, 0x28DC, 0x2645, 0x00E4, 0x1CD8, 0x3A50, 0xEAE0, 0x3000, 0x0200, 0]
+
+
+def fm_boot():
+    c = boot()
+    assert not c.fm.power and c.fm.playing is None
+    c.fm.rssi = lambda f: STATIONS.get(f, 6 + f % 3)
+    longpress(c, '8')
+    assert c.run(30_000_000, until=lambda: c.fm.playing == 1019 and c.levels()['AMP'] and len(c.fm.writes) > 60), c.fm.playing
+    return c
+
+
+def test_fm_radio():                        # as stock switches the BK1080 on; seek, a typed station, a preset, and off
+    c = fm_boot()
+    assert c.fm.writes[:34] == list(enumerate(BK_INIT)), c.fm.writes[:34]
+    assert c.fm.writes[34:36] == [(2, 0x0201), (3, 1019 - 760)] and c.fm.writes[37] == (3, 0x8000 | 1019 - 760), c.fm.writes[34:38]
+    c.run(4_000_000); shot(c, 'fm')
+    for k, f in (('UP', 1041), ('UP', 903), ('UP', 963), ('DOWN', 903), ('DOWN', 1041), ('*', 1042), ('#', 1041)):
+        press(c, k)
+        assert c.run(40_000_000, until=lambda: c.fm.playing == f and c.levels()['AMP']), (k, f, c.fm.playing)
+        c.run(3_000_000); assert c.fm.playing == f and c.levels()['AMP'], (k, f, c.fm.playing)
+    press(c, 'MENU')
+    for k in '1000': press(c, k)
+    c.run(1_000_000); assert c.fm.playing == 1000, c.fm.playing
+    longpress(c, '3'); c.run(1_000_000)
+    assert c.ee.mem[0xCD8:0xCDC] == b'\0\x10\0\0' and c.ee.mem[0x1B70] & 4, c.ee.mem[0xCD0:0xCE0].hex()
+    press(c, 'UP'); c.run(12_000_000); press(c, '3'); c.run(2_000_000)
+    assert c.fm.playing == 1000, c.fm.playing
+    assert not c.rf.rx_on or c.rf.regs[0x30] & 0x80, 'the radio is heard under the station'
+    press(c, 'EXIT'); c.run(1_000_000)
+    assert not c.fm.power and not c.levels()['AMP'] and awake(c)
+
+
+def test_fm_auto_presets():                 # hold 0, 0: each station once, in order
+    c = fm_boot()
+    longpress(c, '0'); press(c, '0')
+    def get(n):
+        s = c.ee.mem[0xCD0 + 4 * n:0xCD4 + 4 * n][::-1].hex()
+        return int(s) if s.isdigit() else 0      # FF: empty, or not all written yet
+    assert c.run(150_000_000, until=lambda: get(3) == 1041), [get(n) for n in range(6)]
+    c.run(20_000_000)
+    assert [get(n) for n in range(6)] == [903, 963, 1000, 1041, 0, 0], [get(n) for n in range(6)]
+    assert c.fm.playing == 903 and c.levels()['AMP']
+    shot(c, 'fm_auto')
+    assert c.sp_max < 0xE0, 'stack to %02X' % c.sp_max
+
+
+def test_dtmf_heard():                      # each digit once, only while a station is heard
+    c = boot()
+    at = symbol(FW, '_dtmf')
+    text = lambda: bytes(c.xram[at:at + 8]).split(b'\0')[0]
+    c.rf.dbm = lambda f: -70 if f == 14550000 else -128
+    c.run(6_000_000)
+    for d in (1, 2, 2, 14, 0, 15):
+        c.rf.dtmf = d; c.run(700_000); c.rf.dtmf = None; c.run(500_000)
+    assert text() == b'122*0#', text()
+    c.run(1_000_000); shot(c, 'dtmf')
+
+
+def test_tx_mic():                          # MIC GAIN 0, 5 (stock's 15) and 9; the level bar
+    for v, want in ((0, 3), (5, 15), (9, 31)):
+        ee = eeprom(); ee[0x1F50:0x1F80] = CAL; ee[0x1FC2] = ee[0x1FC2] & 15 | v << 4
+        c = boot(ee, fw=FW_TX); key_up(c)
+        assert c.rf.regs[0x41] == 0x4700 | want, (v, hex(c.rf.regs[0x41]))
+    red = []
+    for c.rf.mic in (0x6978, 0x6F7E, 0x80A0, 0x90A0, 0x96A6, 0xFFFF):   # quiet twice, a voice, loud twice (read on a radio), the top
+        c.run(2_000_000)
+        p = pixels(c); row = [p[x, 66] for x in range(10, 150)]
+        red.append(sum(q == row[0] for q in row) if row[0] >> 11 > 15 and row[0] >> 5 & 63 < 32 else 0)
+        if c.rf.mic == 0x90A0: shot(c, 'tx_mic')
+    assert red[:2] == [0, 0] and 20 < red[2] < red[3] < red[4] < red[5], red
+
+
+def vox_boot(v=5):
+    ee = eeprom(); ee[0x1F50:0x1F80] = CAL; ee[0x1FD0] = v
+    c = boot(ee, fw=FW_TX); c.run(4_000_000)
+    return c
+
+
+def test_tx_vox():                          # keys on a voice, unkeys VOX DELAY (1 s) after it, never over a station
+    c = vox_boot()
+    assert c.rf.regs[0x64] == 0x25CD and c.rf.regs[0x03] == 0x2B51 and c.rf.regs[0x24] == 1 and c.rf.regs[0x30] & 0x10
+    c.run(8_000_000); assert not c.rf.tx_on, 'keyed by silence'
+    c.rf.voice = True
+    assert c.run(3_000_000, until=lambda: c.rf.tx_on), 'a voice did not key it'
+    c.run(4_000_000); assert c.rf.tx_on and c.rf.freq() == 14550000 and c.duty()
+    c.rf.voice = False; t = c.icount
+    assert c.run(6_000_000, until=lambda: not c.rf.tx_on) and c.icount - t > 700_000, c.icount - t
+    c.rf.dbm = lambda f: -70; c.run(6_000_000)
+    c.rf.voice = True; c.run(4_000_000)
+    assert not c.rf.tx_on, 'VOX talked over a station'
+    c = vox_boot(0); c.rf.voice = True; c.run(6_000_000)
+    assert not c.rf.tx_on and not c.rf.regs[0x30] & 0x10
+
+
+DTMF_ON = '57=1C01 44=0055 7A=204B 3A=00C1 35=%04X 36=%04X 41=070C 58=8085 3A=30C1 79=D932 7A=E04B 7B=003F'   # stock's
+
+
+def test_tx_dtmf():                         # stock's writes for a digit; after it the voice as it was; 1750 Hz on side key 2
+    c = tx_boot(); key_up(c)
+    voice = {r: c.rf.regs[r] for r in (0x0A, 0x3A, 0x41, 0x44, 0x57, 0x58, 0x59, 0x79)}
+    for k, a, b in (('1', 697, 1209), ('5', 770, 1336), ('#', 941, 1477), ('0', 941, 1336)):
+        c.rf.writes.clear(); c.key = ('PTT', k); c.run(600_000)
+        assert c.rf.tx_on and c.rf.writes == regs(DTMF_ON % (a * 10, b * 10)), (k, ['%02X=%04X' % x for x in c.rf.writes])
+        c.key = 'PTT'; c.run(600_000)
+        assert c.rf.tx_on and {r: c.rf.regs[r] for r in voice} == voice, (k, {hex(r): hex(c.rf.regs[r]) for r in voice})
+    shot(c, 'tx_dtmf')
+    c.key = ('PTT', 'SIDE2'); c.run(1_500_000)
+    assert c.rf.regs[0x35] == 17500 and c.rf.regs[0x3A] == 0x10C1 and c.rf.regs[0x57] == 0x1C01
+    shot(c, 'tx_1750')
+    c.key = None; c.run(4_000_000)
+    assert not c.rf.tx_on and c.rf.regs[0x7A] == 0xA018 and c.rf.regs[0x57] == 0x1C00 and c.rf.regs[0x79] == 0x1E3C and awake(c)
+
+
+def test_tx_call_id():                      # letting go sends the ID in Morse at 800 Hz, still keyed, then the receiver
+    ee = eeprom(); ee[0x1F50:0x1F80] = CAL; ee[0x1E00:0x1E08] = b'TA\0\0\0\0\0\0'
+    c = boot(ee, fw=FW_TX); key_up(c)
+    c.key = None
+    src, marks, last = False, [], c.icount
+    while c.rf.tx_on and len(marks) < 40:
+        s = c.rf.regs[0x3A] == 0x10C1 and c.rf.regs[0x35]
+        if s != src: marks.append((src, round((c.icount - last) / 48_000))); src, last = s, c.icount
+        c.run(4_000)
+    shot(c, 'tx_id')
+    on = [t for s, t in marks if s]
+    assert {s for s, t in marks if s} == {8000} and len(on) == 3 and min(on[0], on[2]) >= 2 * on[1] > 0, marks     # T A: - .-
+    c.run(3_000_000); assert not c.rf.tx_on and awake(c)
 
 
 def one(name):

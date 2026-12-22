@@ -98,6 +98,7 @@ static const __code uint32_t bands[][2] = {
     {14560000, 14578750}, {43865000, 43942500},
 };
 #define ARS_SH(b) 2                         // all of them down
+#define NOT_HAM(b) ((b) != 0 && (b) != 2)   // for CALL ID: not 2M nor 70CM
 static const __code char *const __code band_s[] = {"2M", "MARINE", "70CM", "PMR"};
 #else
 static const __code uint32_t bands[][2] = {
@@ -107,6 +108,7 @@ static const __code uint32_t bands[][2] = {
     {44700000, 45000000}, {46255000, 46272500},
 };
 #define ARS_UP 0x2C                         // which of them shift up: 147.0, 442-445, GMRS
+#define NOT_HAM(b) ((b) != 1 && (b) != 4)
 #define ARS_SH(b) ((uint8_t)ARS_UP >> (uint8_t)(b) & 1 ? 1 : 2)
 static const __code char *const __code band_s[] = {"AIR", "2M", "MARINE", "WX", "70CM", "GMRS", "GMRS"};
 #endif
@@ -281,7 +283,11 @@ static const __code char *const __code klock_s[] = {"KEYS", "KEYS+PTT"};
 // to the most its table holds (232), in 9 even steps of x 0.81. VOX DELAY: how long it stays keyed
 // after the voice goes, in 5 ms ticks; 1 s, the default, is 0, so blocks from before it read it (the
 // list wraps, so it still reads in order).
+#ifdef BOARD_TD_H8                          // there REG_64: opens at bits 13:7, 0x4F to 0x47 as stock's 5 levels, closes under 6:0
+static const __code uint16_t vox_thr[9] = {0x27C7, 0x274D, 0x26CD, 0x264D, 0x25CD, 0x254A, 0x24C9, 0x2448, 0x23C7};
+#else
 static const __code uint16_t vox_thr[9] = {1226, 996, 809, 657, 534, 434, 352, 286, 232};
+#endif
 static const __code char *const __code voxd_s[] = {"1 s", "1.5 s", "2 s", "3 s", "0.5 s"};
 static const __code uint16_t vox_hang[] = {200, 300, 400, 600, 100};
 // Menu items that pick one of n values of a setting: its byte, n, default, where it sits in the
@@ -1102,8 +1108,7 @@ static void menu_value(uint8_t i) __reentrant   // into the back half of buf, VA
 #define M_ACT(i) ((i) >= M_GLINK && (i) <= M_DEL || (i) == M_PC || (uint8_t)((i) - M_DTMF) < 2)   // DTMF CODES, CALL ID
 #ifdef MENU_HIDES
 // What the TD-H8 has no part for, or not yet (docs/DEVELOPING.md). Items keep their numbers.
-static const __code uint8_t hidden_items[] = {M_ATT, M_COMP, M_NAR, M_MODE, M_TXB, M_TAIL, M_MIC, M_VOX, M_VOXD, M_DTMF, M_CALL,
-    M_FF, M_FM, M_WXM, M_DIM, M_BRIGHT, M_KEYL, M_WX};      // in the menu's order
+static const __code uint8_t hidden_items[] = {M_ATT, M_COMP, M_NAR, M_MODE, M_TXB, M_TAIL, M_FF, M_WXM, M_DIM, M_BRIGHT, M_KEYL, M_WX};      // in the menu's order
 static uint8_t hid_under(uint8_t i) __reentrant
 {
     uint8_t n = 0;
@@ -1806,7 +1811,7 @@ static void scan_stop(void)
 static void on_long(uint8_t k) __reentrant
 {
 #ifdef MENU_HIDES
-    if (k == K_7 || k == K_8 || k == K_HASH) { chime_no(); return; }   // FREQ FIND, FM, weather
+    if (k == K_7 || k == K_HASH) { chime_no(); return; }   // FREQ FIND, weather
 #endif
     switch (k) {
     case K_MENU: scan_stop(); if ((saving = chan_free())) { entry_n = 0; dirty = 1; } else chime_no(); break;   // save what it stopped on
@@ -2263,9 +2268,17 @@ static uint8_t code_load(uint8_t n) __reentrant   // code n (0-7) to CODES + 8n,
 }
 static uint8_t key_digit(uint8_t k) __reentrant   // a key's DTMF digit: 0-9, * 14, # 15; else 0xFF
 {
+#ifdef BOARD_TD_H8
+    if (k == K_SK2) return DT_1750;        // PTT and side key 2: the tone that opens a repeater
+#endif
     return k == K_STAR ? 14 : k == K_HASH ? 15 : (uint8_t)(k - K_0) < 10 ? k - K_0 : 0xFF;
 }
 
+#ifdef BOARD_TD_H8
+#define DT_TONES (DT_1750 + 1)
+#else
+#define DT_TONES 16
+#endif
 static __xdata uint16_t t_dt;               // when the tone went on or off
 static void dt_send(uint8_t d) __reentrant  // tone d on, and onto the bottom line (its last 16)
 {
@@ -2292,7 +2305,7 @@ static void dtmf_send(void) __reentrant
         }
         dt_line();
     } else if (k == K_MENU) { dt_mem = 1; dt_line(); }
-    else if (d < 16) dt_send(d);
+    else if (d < DT_TONES) dt_send(d);
 }
 
 // DTMF CODES: the 8 codes; UP/DOWN pick one, MENU types it: 0-9, * and # add a digit (7 at most),
@@ -2352,10 +2365,15 @@ static __xdata uint16_t id_at;              // up10 when it went
 
 static uint8_t tot_up(void) { uint8_t tt = tots[cfg.tot]; return tt && secs(&t_tx) >= tt; }   // TX TIMEOUT reached
 
+#if defined RF_BK4819 || !defined NO_TX
 #ifdef RF_BK4819
+#define ID_TONE(v) bk_write(0x70, (uint16_t)((v) & 0xF0) << 8)
+#else
+#define ID_TONE(v) bk_dtmf_tx((v) & 0xF0 ? DT_800 : DT_NONE)
+#endif
 static uint8_t id_tone(uint8_t v) __reentrant   // REG_70's high byte (0xC0: tone 1 on at gain 0x40, stock's tone burst's; 0 off) | dots long. 1: PTT or TX TIMEOUT cut it
 {
-    bk_write(0x70, (uint16_t)(v & 0xF0) << 8);
+    ID_TONE(v);
     stamp(&t_dt);                           // DTMF send's: no touch-tone meanwhile
     v = (v & 7) * DIT;
     do {
@@ -2370,10 +2388,12 @@ static uint8_t call_id(void) __reentrant    // PTT let go: the ID if it's due; 1
 {
     uint8_t i, m = band_of(ch.tx);
     __xdata char *p = cat(buf, "ID ");      // nothing draws into buf meanwhile: it holds the callsign throughout
-    if (id_sent && (uint16_t)(up10 - id_at) < 60 || m != 1 && m != 4 || !name_read(CALL_ADDR, p)) return 0;   // 2M and 70CM: the ham bands
+    if (id_sent && (uint16_t)(up10 - id_at) < 60 || NOT_HAM(m) || !name_read(CALL_ADDR, p)) return 0;   // 2M and 70CM: the ham bands
     draw_bottom(buf, P_HI);
+#ifdef RF_BK4819
     bk_write(0x71, TONE_HZ(800));
     bk_write(0x30, 0xC3FA);                 // the mic off, the tone not muted with it (bk_dtmf_tx)
+#endif
     for (; *p; p++) {
         for (i = 0; abc[i] && abc[i] != *p; i++) ;
         for (m = morse[i]; m > 1; m >>= 1)
@@ -2386,7 +2406,7 @@ cut:
     return (uint8_t)(key_held - K_PTT) < 2;
 }
 #else
-static uint8_t call_id(void) { return 0; }  // the AT1846S's tone generator: with TX
+static uint8_t call_id(void) { return 0; }
 #endif
 
 static __bit tot_warned;

@@ -1,4 +1,5 @@
-// FM broadcast on the RDA5807M (U33). Bus: SDA P3.6, SCL P3.7, write address 0x20.
+// FM broadcast: on the TD-H3 its RDA5807M, on the TD-H8 its BK1080 (below).
+// The TD-H3's RDA5807M (U33). Bus: SDA P3.6, SCL P3.7, write address 0x20.
 // Everything here is stock's sequence: soft reset (REG02=0002), the 36-register table
 // at 0xDA05 written from REG02, then REG02=D2E1 + REG03=channel to tune (0xE7DD).
 // REG03's band is 76-108 MHz with 100 kHz spacing, so channel = MHz*10 - 760.
@@ -8,6 +9,15 @@
 // VHF path (a 103.5 station read ~11 dB over the floor, a strong one ~45 dB).
 #include "fw.h"
 
+#ifdef BOARD_TD_H8
+#define FM_STEP 1                           // Europe's stations sit on every tenth
+#define SEEK_LO 875
+#define SEEK_HI 1080
+#else
+#define FM_STEP 2
+#endif
+
+#ifndef BOARD_TD_H8
 #define SDA_OUT() (P3TRIS = 0xEF)
 #define SDA_IN()  (P3TRIS = 0xAF)
 
@@ -58,6 +68,7 @@ void fm_off(void)
     static const __code uint8_t off[2] = {0x00, 0x00};
     regs(off, 2);
 }
+#endif
 
 // The FM screen's working buffers, in the screen buffer after the presets (pre, below): only fm_mode
 // and what it calls use them, and none of them nest.
@@ -67,6 +78,7 @@ void fm_off(void)
 #define fm_b (scr_buf + 76)                       // 4: an RDA5807 write or a preset's BCD bytes
 #define score (scr_buf + 80)                      // 100: auto presets' score of each channel, 88.1-107.9
 
+#ifndef BOARD_TD_H8
 static void tune(uint16_t f) __reentrant
 {
     uint16_t r3 = (f - 760) << 6 | 0x10 | 0x08;  // channel, TUNE, band 76-108
@@ -74,6 +86,95 @@ static void tune(uint16_t f) __reentrant
     tx(0x20); tx(0xD2); tx(0xE1); tx(r3 >> 8); tx(r3);   // regs() from REG02: 02 = D2E1, 03 = r3
     stop();
 }
+#else
+// The BK1080: SDA P2.2, SCL P2.3, address 0x80, then the register << 1 | read. Its supply switch is a pin of the
+// AT1846S (REG_1F bits 11:10). Stock's own sequence, logged from it: power, 100 ms, registers 0-33, 250 ms, tune.
+// Stock reads this chip, so signal and seek are its own: REG_0A's low byte, the RSSI in dB over 1 uV.
+#include "rf.h"
+#define SDA_OUT() (P2TRIS |= 4)
+#define SDA_IN()  (P2TRIS &= ~4)
+
+static const __code uint8_t table[68] = {
+    0x00,0x08, 0x10,0x80, 0x02,0x01, 0x00,0x00, 0x40,0xC0, 0x0A,0x5F, 0x00,0x2E, 0x02,0xFF, 0x5B,0x11, 0x00,0x00,
+    0x41,0x1E, 0x00,0x00, 0xCE,0x00, 0x00,0x00, 0x00,0x00, 0x10,0x00, 0x31,0x97, 0x80,0x00, 0x13,0xFF, 0x98,0x52,
+    0x00,0x00, 0x00,0x00, 0x00,0x08, 0x00,0x00, 0x51,0xE1, 0x28,0xDC, 0x26,0x45, 0x00,0xE4, 0x1C,0xD8, 0x3A,0x50,
+    0xEA,0xE0, 0x30,0x00, 0x02,0x00, 0x00,0x00,
+};
+
+static void tx(uint8_t b) __reentrant
+{
+    for (uint8_t i = 8; i; i--, b <<= 1) {
+        FM_SDA = b >> 7; udelay();
+        FM_SCL = 1; udelay();
+        FM_SCL = 0;
+    }
+    SDA_IN(); udelay();                     // ACK clock; the answer is not needed
+    FM_SCL = 1; udelay();
+    FM_SCL = 0; SDA_OUT();
+}
+
+static void start(uint8_t reg) __reentrant  // reg: register << 1 | read
+{
+    FM_SDA = 1; FM_SCL = 1; udelay();
+    FM_SDA = 0; udelay(); FM_SCL = 0;
+    tx(0x80); tx(reg);
+}
+
+static void stop(void)
+{
+    FM_SDA = 0; udelay();
+    FM_SCL = 1; udelay(); FM_SDA = 1;
+}
+
+static uint8_t rssi(void)
+{
+    uint8_t v = 0;
+    start(0x0A << 1 | 1);
+    for (uint8_t n = 2; n; n--) {           // high byte, then the RSSI
+        SDA_IN();
+        for (uint8_t i = 8; i; i--) {
+            udelay(); FM_SCL = 1; udelay();
+            v = v << 1 | FM_SDA;
+            FM_SCL = 0;
+        }
+        FM_SDA = n == 1; SDA_OUT(); udelay();   // ACK the first, not the last
+        FM_SCL = 1; udelay(); FM_SCL = 0;
+    }
+    stop();
+    return v;
+}
+
+static __xdata uint16_t at;                 // the channel the chip is on
+
+static void go(uint16_t f) __reentrant      // REG_02 enable, REG_03 the channel, without and with TUNE (bit 15)
+{
+    at = f;
+    f -= 760;                               // REG_05 says 76-108 MHz in 100 kHz steps: under 321, so bit 8 counts too
+    for (uint8_t i = 0; i < 2; i++) {
+        start(0x02 << 1);
+        tx(0x02); tx(0x01); tx(f >> 8 | (i ? 0x80 : 0)); tx(f);
+        stop();
+    }
+}
+
+static void tune(uint16_t f) __reentrant { go(f); delay_ms(50); AMP_ON = 1; }
+
+static void fm_on(void)
+{
+    rf_write(0x1F, 0x5EAA);
+    delay_ms(100);
+    start(0);
+    for (uint8_t i = 0; i < sizeof table; i++) tx(table[i]);
+    stop();
+    delay_ms(250);
+}
+
+void fm_off(void)
+{
+    start(0x02 << 1); tx(0x02); tx(0x41); stop();   // disabled, then its supply off
+    rf_write(0x1F, 0x5AA9);
+}
+#endif
 
 // ---- signal and seek, measured by the BK4819 while the RDA5807 plays ----
 static int8_t floor_db;                     // band noise floor, dBm
@@ -84,11 +185,20 @@ static void bk_listen(uint8_t on) __reentrant           // BK4819 awake on the V
     else radio_off();
 }
 
+#ifdef BOARD_TD_H8                          // in the player itself: elsewhere than on the station, with the speaker off
+static int8_t dbm(uint16_t f) __reentrant
+{
+    if (f != at) { AMP_ON = 0; go(f); delay_ms(50); }
+    f = rssi();
+    return f > 127 ? 127 : f;
+}
+#else
 static int8_t dbm(uint16_t f) __reentrant   // 100 kHz -> 10 Hz; under -128 dBm (the chip reads to -160) as -128, not +127
 {
     int16_t d = bk_dbm_at((uint32_t)f * 10000, SETTLED);
     return d < -128 ? -128 : d;
 }
+#endif
 
 // Weather alert (MENU WX ALERT), as the main screen's: every 5 s, 250 ms on the weather channel
 // for the 1050 Hz tone. The RDA5807 plays on; the next signal reading tunes the BK4819 back.
@@ -96,6 +206,9 @@ static int8_t dbm(uint16_t f) __reentrant   // 100 kHz -> 10 Hz; under -128 dBm 
 static uint8_t wx_at;                       // MENU WX ALERT: weather channel 1-7, 0 = off
 static uint8_t wx_looks;
 
+#ifdef BOARD_TD_H8                          // no 1050 Hz decoder
+static uint8_t wx_tick(void) { return 0; }
+#else
 static uint8_t wx_tick(void)                // twice a second: 1 = the alert is on
 {
     if (!wx_at || wx_at > 7 || ++wx_looks < 10) return 0;
@@ -105,21 +218,34 @@ static uint8_t wx_tick(void)                // twice a second: 1 = the alert is 
     for (uint8_t i = 0; i < 25; i++) { delay_ms(10); if (bk_tone_heard(TONE_1050)) return wx_at = 0x80; }   // heard: 0x80 tells fm_mode's caller
     return 0;
 }
+#endif
 
 // Seek walks the US broadcast raster: 88.1-107.9 MHz on odd tenths. Fine tune (* #) and typed
 // frequencies still reach all of 76-108.
+#ifndef SEEK_LO
 #define SEEK_LO 881
 #define SEEK_HI 1079
+#endif
+
+#define CHANS ((SEEK_HI - SEEK_LO) / FM_STEP + 1)
 
 static void find_floor(void) __reentrant                // the quietest of a sample across the band
 {
+#ifdef BOARD_TD_H8
+    floor_db = 127;                         // dB over 1 uV there: never under 0
+#else
     floor_db = 0;
+#endif
     for (uint16_t f = SEEK_LO; f <= SEEK_HI; f += 22) { int8_t d = dbm(f); if (d < floor_db) floor_db = d; }
 }
 
 static uint16_t next_odd(uint16_t g, uint8_t up) __reentrant    // next channel on the raster, wrapping
 {
+#if FM_STEP == 1
+    uint8_t s = 1;
+#else
     uint8_t s = 1 + (g & 1);                // to the next odd tenth
+#endif
     if (up) g += s; else g -= s;
     if ((uint16_t)(g - SEEK_LO) > SEEK_HI - SEEK_LO) g = up ? SEEK_LO : SEEK_HI;   // off either end: wrap
     return g;
@@ -139,10 +265,10 @@ static int8_t away(uint16_t g, uint8_t up, uint8_t n) __reentrant   // the readi
 static uint16_t seek(uint16_t f, uint8_t up) __reentrant
 {
     uint16_t g = f;
-    for (uint8_t n = 0; n < 100; n++) {
+    for (uint8_t n = 0; n < CHANS; n++) {
         g = next_odd(g, up);
         int8_t d = dbm(g);
-        if (d >= floor_db + 10 && d >= away(g, 1, 2) + 3 && d >= away(g, 0, 2) + 3
+        if (d >= floor_db + 10 && d >= away(g, 1, 4 / FM_STEP) + 3 && d >= away(g, 0, 4 / FM_STEP) + 3
             && d >= away(g, 1, 1)) return g;   // over channels 0.4 MHz away, and the peak of its spread
         WDT_KICK();
     }
@@ -171,7 +297,7 @@ static void preset_put(uint8_t n, uint16_t f) __reentrant   // f 0: empty (FF, a
     // CHIRP shows (and on upload keeps) only presets whose bit is set in fmusedflags, a
     // little-endian bitmap at 0x1940 (tdh8 MEM_FORMAT_H3): keep this preset's bit in step.
     n--;
-    uint16_t a = 0x1940 + (n >> 3);
+    uint16_t a = EE_FMUSED + (n >> 3);
     uint8_t m = 1 << (n & 7);
     ee_read(a, b, 1);
     b[0] = f ? b[0] | m : b[0] & ~m;
@@ -186,18 +312,18 @@ static void preset_put(uint8_t n, uint16_t f) __reentrant   // f 0: empty (FF, a
 
 #define freq_s(s, f) dec(s, f, 4, 1)          // "101.9", " 88.5"
 
-static uint8_t dial_x(uint16_t f) __reentrant { f -= 760; return 4 + (uint8_t)((f + f + f) >> 3); }   // 76-108 over 120 px: * 3 / 8 by adds
+static uint8_t dial_x(uint16_t f) __reentrant { f -= 760; return MIDX(4) + (uint8_t)((f + f + f) >> 3); }   // 76-108 over 120 px: * 3 / 8 by adds
 
 static void draw_dial(uint16_t f) __reentrant
 {
     uint8_t i;
     lcd_fillp(0, 48, W, 24, P_BG);
-    lcd_fillp(4, 60, 121, 1, P_DIM);                      // the band
+    lcd_fillp(MIDX(4), 60, 121, 1, P_DIM);                      // the band
     for (i = 0; i <= 16; i++) {                           // a tick every 2 MHz, taller every 10
         uint8_t t = i % 5 == 2 ? 2 : 0;
-        lcd_fillp(4 + i * 15 / 2, 57 - t, 1, 3 + t, P_DIM);
+        lcd_fillp(MIDX(4) + i * 15 / 2, 57 - t, 1, 3 + t, P_DIM);
     }
-    static const __code label_t l[] = {{13, 64, 1, P_DIM, "80"}, {50, 64, 1, P_DIM, "90"}, {85, 64, 1, P_DIM, "100"}};
+    static const __code label_t l[] = {{MIDX(13), 64, 1, P_DIM, "80"}, {MIDX(50), 64, 1, P_DIM, "90"}, {MIDX(85), 64, 1, P_DIM, "100"}};
     draw_labels(l, 3);
     for (i = 0; i < NPRE; i++) if (pre[i]) lcd_fillp(dial_x(pre[i]), 62, 1, 2, P_OK);   // presets
     lcd_fillp(dial_x(f), 49, 1, 13, P_ACC);               // the needle
@@ -215,23 +341,23 @@ static void draw_presets(void)              // f: the file's, the station playin
     __xdata char *s = fm_s6;
     __xdata uint16_t *p = pre;
     uint8_t i, x = 0, y = 76;
-    lcd_text(92, 0, slots[pg], 1, P_ACC);
+    lcd_text(ENDX(92), 0, slots[pg], 1, P_ACC);
     for (i = 0; i < NPRE && *p != f; i++, p++) ;
     s[0] = s[1] = s[2] = s[3] = ' '; s[4] = 0;   // "M3 ", "M12 ", or blank off every preset
     if (i < NPRE) { s[0] = 'M'; *dec(s + 1, i + 1, i < 9 ? 1 : 2, 0) = ' '; }
-    lcd_text(100, 12, s, 1, P_ACC);
+    lcd_text(ENDX(100), 12, s, 1, P_ACC);
     lcd_fillp(0, 75, W, 33, P_BG);
     p = pre + (uint8_t)(pg * 9);                    // 8 bits: mul ab
     for (i = 0; i < 9 && p < pre + NPRE; i++, p++) {
         uint16_t v = *p;
         uint8_t ki = v == f ? P_ACC : P_DIM;
         uint16_t k = pal[ki];
-        lcd_fill(x, y - 1, 7, 9, k);                // the key
+        lcd_fill(MIDX(x), y - 1, 7, 9, k);                // the key
         s[0] = '1' + i; s[1] = 0;
-        lcd_text_bg(x + 1, y, s, 1, c_bg, k);
+        lcd_text_bg(MIDX(x + 1), y, s, 1, c_bg, k);
         v = *p;                                     // read again: held over the calls above it costs more
         if (v) freq_s(s, v);
-        lcd_text(x + 10, y, v ? (const char *)s : " --.-", 1, v == f ? P_ACC : v ? P_FG : P_DIM);
+        lcd_text(MIDX(x + 10), y, v ? (const char *)s : " --.-", 1, v == f ? P_ACC : v ? P_FG : P_DIM);
         x += 44;                                    // not "(x += 44) > 88": SDCC compares that signed
         if (x > 88) { x = 0; y += 11; }
     }
@@ -285,7 +411,6 @@ static __xdata char *say(const __code char *m, uint8_t v) __reentrant   // entry
 // three, in dB over the band floor: a real station holds up every pass, a noise spike or a flicker
 // doesn't. Then a channel goes if it scores under 10 dB or a channel 0.2 MHz away scores 3 dB more
 // (its splash). Any key stops it before anything is written. Returns the frequency to play: preset 1, or f.
-#define CHANS ((SEEK_HI - SEEK_LO) / 2 + 1)
 #define TAKEN 0xFF                          // score: picked (a reading is at most 128 dB over the floor)
 
 static void auto_presets(void)
@@ -298,11 +423,11 @@ static void auto_presets(void)
     if (i == K_0) {
         for (p = 1; p <= 3; p++)
             for (i = j = 0, q = score; i < CHANS; i++, q++) {
-                int8_t d = dbm(SEEK_LO + 2 * i);
+                int8_t d = dbm(SEEK_LO + FM_STEP * i);
                 v = d > floor_db ? d - floor_db : 0;   // 1-255 over the floor: fits 8 bits
                 if (p == 1 || v < *q) *q = v;
                 if (*q >= 10 && j < 99) j++;
-                draw_dial(SEEK_LO + 2 * i);         // the needle, "PASS 2/3 FOUND 14"
+                draw_dial(SEEK_LO + FM_STEP * i);         // the needle, "PASS 2/3 FOUND 14"
                 say("PASS 1/3 FOUND ", j)[5] = '0' + p;
                 lcd_text(0, BOT_Y, entry, 1, P_HI);
                 WDT_KICK();
@@ -314,7 +439,11 @@ static void auto_presets(void)
         for (i = prev = 0, q = score; i < CHANS; i++, q++) {   // floor and splash, against the scores as read
             v = *q;
             uint8_t w = i < CHANS - 1 ? q[1] : 0;    // the next channel's score; none past the top
+#if FM_STEP == 1                                    // neighbours 0.1 MHz apart hear one station: the best, or the first of equals
+            if (v < 10 || prev >= v || w > v) *q = 0;
+#else
             if (v < 10 || prev > v && (uint8_t)(prev - v) >= 3 || w > v && (uint8_t)(w - v) >= 3) *q = 0;   // 3 dB under either: 8 bits, no wrap
+#endif
             prev = v;
         }
         for (n = 0; n < NPRE; n++) {                // the best 25, marked TAKEN
@@ -325,7 +454,7 @@ static void auto_presets(void)
         }
         if (n) {                                    // in frequency order
             xset(pre, 0, 2 * NPRE);                 // the rest empty
-            for (i = j = 0, q = score; i < CHANS; i++, q++) if (*q == TAKEN) pre[j++] = SEEK_LO + 2 * i;
+            for (i = j = 0, q = score; i < CHANS; i++, q++) if (*q == TAKEN) pre[j++] = SEEK_LO + FM_STEP * i;
             for (i = 0; i < NPRE; i++) preset_put(i + 1, pre[i]);
             tune(f = pre[0]);
             pg = 0;
@@ -343,7 +472,9 @@ done:
 
 uint8_t fm_mode(__xdata uint16_t *khz100, uint8_t wx)
 {
+#ifndef BOARD_TD_H8
     static const __code uint8_t reset[2] = {0x00, 0x02};
+#endif
     uint8_t n = 0, typing = 0, k, d;
     uint16_t t_sig = 0;
     f = *khz100;
@@ -354,12 +485,17 @@ uint8_t fm_mode(__xdata uint16_t *khz100, uint8_t wx)
     bk_listen(1);
     pg = 0;
     load_presets();
+#ifdef BOARD_TD_H8
+    fm_on();
+    tune(f);
+#else
     regs(reset, 2);
     delay_ms(50);
     regs(table, 72);
     delay_ms(200);
     tune(f);
     AMP_ON = 1;
+#endif
     find_floor();
     frame();
     hint(0);
@@ -375,6 +511,9 @@ uint8_t fm_mode(__xdata uint16_t *khz100, uint8_t wx)
         if (t - t_sig >= 100) {             // twice a second
             t_sig = t;
             if (wx_tick()) break;           // the main screen sounds the alert
+#ifdef BOARD_TD_H8
+            if (at != f) tune(f);           // a look around the band is over
+#endif
             draw_signal(f);
         }
         k = lights(key_event());            // LIGHT's timeout and the flashlight, as on the home screen

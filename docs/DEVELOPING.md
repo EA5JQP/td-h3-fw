@@ -372,8 +372,20 @@ only the TD-H8 changes: compare them with `VER` fixed.
 
 Menu items left out (`hidden_items`, main.c; the others keep their numbers): AM and SSB, attenuator, compander,
 6.25 kHz, tail tone, FREQ FIND and the weather alert, which the AT1846S can't do or isn't known to; BRIGHTNESS, DIM
-and KEY LIGHT, as the backlight only goes on and off; FM radio, VOX, DTMF, CALL ID and mic gain, to come; TX BANDS, as
-it has only the ham ones.
+and KEY LIGHT, as the backlight only goes on and off; TX BANDS, as it has only the ham ones.
+
+What stock H8 does, and this firmware with it (found in the emulator, then heard to work on a radio, 2026-12-22):
+
+- **Mic gain** is REG_41's low byte. Stock's menu writes 0-31 there, 15 unless set, which is our default 5 (`mic_tab`).
+  The level bar reads REG_1A's high byte: 105-111 in a quiet room, 144-150 on a loud voice. Stock never reads it.
+- **VOX**: REG_30 bit 4 turns it on, REG_64 has its levels, and REG_1C bit 1 says a voice is there. P0.0 is the
+  squelch's output, high with a signal, and P0.1 does nothing in stock.
+- **DTMF** out: two tone generators, REG_35 and 36 in Hz x 10, picked in the mic's place by REG_3A bits 14:12.
+  Afterwards the voice registers go back to what the key-up wrote; stock leaves other gains behind. In: REG_7E, bit 4 a
+  digit, 3:0 which. PTT with **side key 2** sends 1750 Hz. With side key 1 (slot B) no digits go out: it hides
+  the keypad's rows.
+- **FM radio** is a BK1080 on P2.2/P2.3, its supply switched by the AT1846S (REG_1F, 5EAA on, 5AA9 off). It is tuned by
+  REG_02 and 03. The MCU can read it, so seek uses its own RSSI, with the speaker off, on every 0.1 MHz from 87.5 to 108.
 
 Nothing under 137 MHz (`RX_MIN`) is tuned: the AT1846S has no AM, so the air band is no use. Channels stored there
 are stepped over. The upper end is still the TD-H3's, wider than the chip's bands.
