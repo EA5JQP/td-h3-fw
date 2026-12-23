@@ -169,7 +169,7 @@ void main(void)
     sys_init();
     on_lcd = 0; len = heard = last = mirror = text_pad = 0;
     LAMP = 1; delay_ms(300); LAMP = 0;      // the first sign of life: the flashlight blinks
-    backlight(200);
+    LCD_BL = 1;
     pal[P_BG] = 0x0010; pal[P_FG] = 0xFFFF; pal[P_OK] = 0x07E0; pal[P_ACC] = 0xFD20;
     LCD_CS = 0;
     lcd_init();

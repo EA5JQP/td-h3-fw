@@ -2,7 +2,7 @@
 // takes a channel in pieces; here bk_freq, bk_mode, bk_tone and bk_squelch keep theirs and bk_rx_on
 // writes them all.
 // Never here, answered with "nothing": AM, SSB,
-// the 1050 Hz weather alert, the 55 Hz tail, the frequency counter, the attenuator and the compander.
+// the 1050 Hz weather alert, the frequency counter, the attenuator and the compander.
 #include "fw.h"
 #include "rf.h"
 
@@ -15,22 +15,24 @@ static uint8_t nar, level;
 
 static uint8_t digit, voiced;               // bk_irq: the digit and the voice it last saw
 
+static __bit tail_on;                       // looking for the 55 Hz tail
+static uint8_t tailed, t_tailed;            // 0 not heard, 1 since t_tailed (ticks), 2 and told
 static __bit on_air;                        // transmitting
 static __bit tried;                         // the tone set is a guess (main.c tone_seek), not the channel's
 
-void bk_init(void) { digit = voiced = 0; tried = on_air = 0; rf_init(); }
+void bk_init(void) { digit = voiced = tailed = 0; tail_on = tried = on_air = 0; rf_init(); }
 void bk_freq(uint32_t f) __reentrant { freq = f; }
 void bk_mode(uint8_t mode, uint8_t narrow) __reentrant { (void)mode; nar = narrow; }
 void bk_tone(uint16_t t) __reentrant { tone = t == TONE_1050 ? 0 : t; }
 // Level 0 is main.c's to hold open: the chip's squelch then still tells a carrier, at level 1.
 void bk_squelch(uint8_t l, uint8_t vhf, uint8_t narrow) __reentrant { (void)vhf; nar = narrow; level = l ? l : 1; }
-void bk_tone_try(uint16_t t) __reentrant { rf_tone(t); tried = 1; }
+void bk_tone_try(uint16_t t) __reentrant { rf_tone(t); if (tail_on) rf_tail(0); tried = 1; }
 uint8_t bk_tone_match(void) { return rf_tone_heard(); }
-void bk_rx_on(void) { tried = on_air = 0; rf_vox = bk_vox; rf_tune(freq, nar, level, tone); }
+void bk_rx_on(void) { tried = on_air = tail_on = 0; rf_vox = bk_vox; rf_tune(freq, nar, level, tone); }
 #ifndef NO_TX
 // MIC GAIN 0-9 as REG_41's gain: stock's own menu writes 0-31 there, 15 (the default 5 here) unless set
 static const __code uint8_t mic_tab[10] = {3, 5, 7, 9, 12, 15, 18, 22, 26, 31};
-void bk_tx_on(void) { on_air = 1; if (tried) { rf_tone(tone); tried = 0; } rf_mic = mic_tab[mic_gain]; rf_tx(freq, tone); }
+void bk_tx_on(void) { on_air = 1; if (tried || tail_on) { rf_tone(tone); tried = 0; } rf_mic = mic_tab[mic_gain]; rf_tx(freq, tone); }
 #endif
 void bk_af(uint8_t on) __reentrant { rf_mute(!on); }
 void bk_sleep(void) { rf_sleep(); }
@@ -38,10 +40,14 @@ void bk_sleep(void) { rf_sleep(); }
 uint8_t bk_sql_open(void) { return rf_sql_open(); }
 uint8_t bk_sql_near(void) { return rf_sql_near(); }
 uint8_t bk_tone_heard(uint16_t t) __reentrant { return t && t == tone && rf_tone_heard(); }
-int16_t bk_dbm(void) { return rf_dbm(); }
+// The chip's level reads 1-10 dB high, 5 on average: a TD-H8 against a tinySA on 145.5 MHz, -76 to -36 dBm.
+// With no signal it stays at about -118. ponytail: 70 cm and weaker signals not measured; METER CAL trims a radio.
+#define DBM_HIGH 5
+int16_t bk_dbm(void) { return rf_dbm() - DBM_HIGH; }
 // ponytail: 10 ms for the level to settle, not measured; n, the BK4819's reads to wait, means nothing here
-int16_t bk_dbm_at(uint32_t f, uint8_t n) __reentrant { (void)n; rf_hop(f); delay_ms(10); return rf_dbm(); }
+int16_t bk_dbm_at(uint32_t f, uint8_t n) __reentrant { (void)n; rf_hop(f); delay_ms(10); return bk_dbm(); }
 
+#define TAIL_SURE 4                         // ticks the tail is heard before it counts. ponytail: chosen, not measured
 const __code char dtmf_chars[] = "0123456789ABCD*#T";    // T: the 1750 Hz tone
 // The chip has flags where the BK4819 has interrupts: a digit counts once, as it starts, and so does the voice's end.
 uint16_t bk_irq(void)
@@ -49,13 +55,16 @@ uint16_t bk_irq(void)
     uint16_t r = 0;
     uint8_t d = rf_dtmf() & 0x1F;
     if (d & 0x10) { if (d != digit) r = BK_IRQ_DTMF; digit = d; } else digit = 0;
+    if (!tail_on || !rf_tail_heard()) tailed = 0;
+    else if (!tailed) { tailed = 1; t_tailed = now(); }
+    else if (tailed == 1 && (uint8_t)((uint8_t)now() - t_tailed) >= TAIL_SURE) { tailed = 2; r |= BK_IRQ_TAIL; }
     if (!bk_vox) voiced = 0;
     else if (rf_voice_on()) { voiced = 1; r |= BK_IRQ_VOXF; }
     else if (voiced) { voiced = 0; r |= BK_IRQ_VOXL; }
     return r;
 }
 char bk_dtmf(void) { return dtmf_chars[digit & 15]; }
-void bk_dtmf_on(uint8_t tail) __reentrant { (void)tail; }   // always on
+void bk_dtmf_on(uint8_t tail) __reentrant { if (tail) { tail_on = 1; rf_tail(1); } }   // the digits are always on
 #ifdef NO_TX
 void bk_dtmf_tx(uint8_t d) __reentrant { (void)d; }
 #else

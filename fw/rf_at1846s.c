@@ -160,6 +160,15 @@ void rf_tone(uint16_t t) __reentrant
     }
 }
 
+// The second CTCSS detector on, for the 55 Hz tail; after rf_tone, which turns it off. alone: no tone is
+// wanted, so the thresholds are 55 Hz's (the RDA1846S register table); else the tone's, narrower for 55 Hz.
+void rf_tail(uint8_t alone) __reentrant
+{
+    rf_write(0x4D, 0x157C);
+    if (alone) rf_write(0x5B, 0x1213);
+    rf_write(0x3A, src |= 8);
+}
+
 void rf_tune(uint32_t f, uint8_t narrow, uint8_t level, uint16_t tone) __reentrant
 {
     uint8_t vhf = f < 30000000UL;
@@ -236,12 +245,14 @@ void rf_voice(void)
     table(tx_tab, sizeof tx_tab);
 }
 
-void rf_tx_end(void)
+// REG_30 bit 11 turns the tone sent into REG_4D's, 55 Hz (for DCS its 134.4 Hz turn-off), or with a phase in
+// REG_4E bits 15:14 (10 = 180 degrees) turns the CTCSS tone's phase instead (the RDA1846S register table).
+void rf_tx_end(uint8_t tail) __reentrant
 {
     rf_write(0x3A, 0x00C1);                 // the microphone off
-    rf_write(0x4E, 0x2602); dcs = 0;
-    rf_write(0x30, 0x7846);
-    delay_ms(250);
+    rf_write(0x4E, tail == 2 ? 0xA602 : 0x2602); dcs = 0;
+    if (tail) { rf_write(0x30, 0x7846); delay_ms(250); }
+    if (tail == 2) rf_write(0x4E, 0x2602);
     rf_write(0x0A, 0x7A00);
     rf_write(0x7A, 0xA018);                 // the DTMF decoder back on
 }
@@ -263,6 +274,7 @@ uint8_t rf_voice_on(void) { return rf_read(0x1C) & 2; }     // VOX: the micropho
 uint16_t rf_mic_level(void) { return rf_read(0x1A); }       // the voice level, in both bytes (bk_mic)
 uint8_t rf_sql_open(void) { return rf_read(0x1C) & 1; }
 uint8_t rf_sql_near(void) { return (uint8_t)(rf_read(0x1B) >> 8) >= opens; }
+uint8_t rf_tail_heard(void) { return rf_read(0x1C) >> 8 & 1; }
 uint8_t rf_tone_heard(void) { return RF_GPIO0; }            // REG_1F: GPIO0 = the tone match, both kinds
 int16_t rf_dbm(void) { return (int16_t)(rf_read(0x1B) >> 8) - 137; }
 uint8_t rf_noise(void) { return rf_read(0x1B); }

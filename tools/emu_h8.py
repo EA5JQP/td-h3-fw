@@ -93,7 +93,9 @@ class AT1846S:
             return 0x10 | self.dtmf if self.dtmf is not None and self.regs.get(0x7A, 0) & 0x8000 else 0
         if reg == 0x1C:             # flags: 0 signal, 1 voice (VOX on), 9 CTCSS 1 match
             ctcss = self.regs.get(0x4E, 0) >> 9 & 3 != 2 and self.tone_match()
-            return (0x0200 if ctcss else 0) | self.squelch() | (2 if self.voice and self.regs.get(0x30, 0) & 0x10 else 0)
+            t = self.tone and self.rx_on and self.tone(self.freq())     # 8 CTCSS 2, the tail: REG_4D, on by REG_3A bit 3
+            tail = t and not t & 0x8000 and self.regs.get(0x3A, 0) & 8 and abs(self.regs.get(0x4D, 0) - t * 10) <= 50
+            return (0x0200 if ctcss else 0) | (0x0100 if tail else 0) | self.squelch() | (2 if self.voice and self.regs.get(0x30, 0) & 0x10 else 0)
         return self.regs.get(self.page(reg), 0)
 
     def page(self, reg):            # REG_7F = 1 turns to the AGC table's page

@@ -19,12 +19,14 @@ void rf_wake(void);
 void rf_tone(uint16_t t) __reentrant;       // the tone to match alone, as rf_tune sets it
 uint8_t rf_sql_open(void);                  // a signal over the squelch, whatever its tone
 uint8_t rf_sql_near(void);                  // the level alone is at the squelch's opening point
+void rf_tail(uint8_t alone) __reentrant;    // look for a 55 Hz tail too, until the next rf_tone or rf_tune
+uint8_t rf_tail_heard(void);
 uint8_t rf_tone_heard(void);                // the tuned tone is there (no tone tuned: no meaning)
 // Transmit on f with tone (as rf_tune's), the width rf_tune last set. Returns once the carrier is steady and the
 // voice let through; the board's TX path and PA bias come after it. rf_tx_end: the tail that closes other radios'
-// squelch (0.25 s, still transmitting); rf_tune then ends it. Neither exists in a NO_TX build.
+// squelch (0.25 s, still transmitting; 0 none, 1 55 Hz, 2 the CTCSS tone reversed); rf_tune then ends it. Neither exists in a NO_TX build.
 void rf_tx(uint32_t f, uint16_t tone) __reentrant;
-void rf_tx_end(void);
+void rf_tx_end(uint8_t tail) __reentrant;
 // Transmitting: one or two tones (Hz x 10) in the microphone's place, both 0 for silence; and the microphone back.
 void rf_tones(uint16_t a, uint16_t b) __reentrant;
 void rf_voice(void);

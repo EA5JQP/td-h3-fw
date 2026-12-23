@@ -371,7 +371,7 @@ and `bk_at1846s.c` gives it the `bk_*` calls the shared code makes. The TD-H3 im
 only the TD-H8 changes: compare them with `VER` fixed.
 
 Menu items left out (`hidden_items`, main.c; the others keep their numbers): AM and SSB, attenuator, compander,
-6.25 kHz, tail tone, FREQ FIND and the weather alert, which the AT1846S can't do or isn't known to; KEY LIGHT,
+6.25 kHz, FREQ FIND and the weather alert, which the AT1846S can't do or isn't known to; KEY LIGHT,
 which no pin is known for; TX BANDS, as it has only the ham ones.
 
 What stock H8 does, and this firmware with it (found in the emulator, then heard to work on a radio, 2026-12-22):
@@ -388,6 +388,12 @@ What stock H8 does, and this firmware with it (found in the emulator, then heard
   tries 50 CTCSS tones (0.3 s each) and then 104 DCS codes (0.45 s) while the station talks, and goes on at its next
   transmission. Every inverted code is some normal code's word too, so it is shown as that one. Stock's Seek takes
   0.57 and 0.51 s for each. Ours found every tone tried on a radio; shorter times (`TRY_CTC`, `TRY_DCS`) are untried.
+- **TAIL TONE**: REG_30 bit 11, which stock sets for 250 ms on letting go, sends REG_4D's tone, 55 Hz, in place of the
+  channel's (134.4 Hz on DCS). REVERSE puts 180 degrees in REG_4E bits 15:14 first. Heard: REG_3A bit 3 looks for
+  REG_4D's tone and REG_1C bit 8 has it, for channels with no RX tone, as on the TD-H3. The TX and flag bits are in the
+  AT1846S programming guide 1.4, the order and the 55 Hz thresholds (REG_5B = 1213) in the RDA1846S register table.
+- **The meter** takes 5 dB off REG_1B's level (`DBM_HIGH`), which a tinySA showed to read that much high on 2 m from -76 to
+  -36 dBm; above that it stops rising. It never reads under about -118, so with no signal and no antenna it shows S4.
 - **Sounds**: `chime.h` plays `tones.c`'s tunes on both radios. Here they go to the MCU's tone pin, P4.6, as one square
   wave from Timer1 (`tone_out`): every 5 ms the louder of the two voices, its level as the pulse's width. Stock only beeps.
 - **FM radio** is a BK1080 on P2.2/P2.3, its supply switched by the AT1846S (REG_1F, 5EAA on, 5AA9 off). It is tuned by

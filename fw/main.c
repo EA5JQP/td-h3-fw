@@ -566,7 +566,7 @@ static void tone_seek(void)
     stamp(&t_tone);
     if (!bk_sql_open()) try_st = 0;         // a held squelch, or the station's end: the same one again
     else if (bk_tone_match()) {
-        if (try_st++ == 2) { heard = t; dirty = 1; try_st = 0; }
+        if (try_st++ == 2) { heard = t; dirty = 1; try_st = 0; bk_dtmf_on(1); }   // the tail alone from now on
     } else { try_st = 0; if (++try_i == NTONES + NDCS) try_i = 0; }
 }
 #else
@@ -1129,7 +1129,7 @@ static void menu_value(uint8_t i) __reentrant   // into the back half of buf, VA
 #define M_ACT(i) ((i) >= M_GLINK && (i) <= M_DEL || (i) == M_PC || (uint8_t)((i) - M_DTMF) < 2)   // DTMF CODES, CALL ID
 #ifdef MENU_HIDES
 // What the TD-H8 has no part for, or not yet (docs/DEVELOPING.md). Items keep their numbers.
-static const __code uint8_t hidden_items[] = {M_ATT, M_COMP, M_NAR, M_MODE, M_TXB, M_TAIL, M_FF, M_WXM, M_KEYL, M_WX};      // in the menu's order
+static const __code uint8_t hidden_items[] = {M_ATT, M_COMP, M_NAR, M_MODE, M_TXB, M_FF, M_WXM, M_KEYL, M_WX};      // in the menu's order
 static uint8_t hid_under(uint8_t i) __reentrant
 {
     uint8_t n = 0;
@@ -1994,7 +1994,11 @@ static void dtmf_poll(void) __reentrant
     uint16_t irq = irqs;         // read every pass (main) so a digit decoded from noise is cleared,
     char d = irq & BK_IRQ_DTMF ? bk_dtmf() : 0;
     if (!open) d = 0;            // but kept only while a station is heard
+#ifdef BOARD_TD_H8                          // never a tick ahead: squelch() would take it for long past
+    if (irq & BK_IRQ_TAIL && open) t_tail = (uint8_t)(now() - 1) | 1;
+#else                                       // there the reads in between take over a tick
     if (irq & BK_IRQ_TAIL && open) t_tail = (uint8_t)now() | 1;   // the station's 55 Hz tail: squelch() shuts the audio
+#endif
     uint16_t t = now(), e = t - t_dtmf;   // e: ticks since the last tone found
     if (d && dtmf_p && e < DTMF_GAP) {   // too soon for a new digit
         if (d != dtmf_p) { dtmf_p = 1; if (dtmf_n < DTMF_RUN) dtmf_n = 0; }   // speech: no digit

@@ -41,7 +41,7 @@ __sbit __at(0xDB) AMP_ON;    // P5.3
 #define RX_MIN 13700000UL                   // the AT1846S has no AM, so the air band and what is under it are left out
 #define RX_MIN_S "137"
 #define MODE_MAX MOD_FM                     // the chip has no AM or SSB
-#define TAIL_TONE 0                         // and no 55 Hz tail detector
+#define TAIL_TONE 0                         // the 55 Hz tail has its own detector: no tone needed
 #define MARGIN 10                           // columns left blank at each side: the case hides the panel's edges from an angle
 #define W 140                               // the screens' width, a plain number: SDCC takes a sum over 127 for an overflow
 #if W + 2 * MARGIN != 160

@@ -348,7 +348,7 @@ uint8_t radio_tx(uint8_t on) __reentrant
         delay_ms(250);
     }
 #elif !defined NO_TX
-    rf_tx_end();
+    rf_tx_end(bk_opt & BKO_NOTAIL ? 0 : bk_opt & BKO_REVERSE && ch.tx_tone && !(ch.tx_tone & TONE_DCS) ? 2 : 1);
 #endif
     apc(0);
     delay_ms(20);

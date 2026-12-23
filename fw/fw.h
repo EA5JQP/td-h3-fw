@@ -114,7 +114,7 @@ void bk_write(uint8_t reg, uint16_t v) __reentrant;
 uint16_t bk_read(uint8_t reg) __reentrant;
 #define bk_settled() ((bk_read(0x63) & 0xFF) < 200)   // the glitch count, for rx_settled
 #else
-void rf_tx_end(void);                       // rf_at1846s.c: the tail before the carrier goes
+void rf_tx_end(uint8_t tail) __reentrant;   // rf_at1846s.c: the tail before the carrier goes
 #define bk_settled() 0                      // nothing known to ask: rx_settled waits its 50 ms
 #endif
 #define TONE_HZ(hz) ((uint16_t)((hz) * 1032444UL / 100000))   // REG_71/72: a tone generator's pitch

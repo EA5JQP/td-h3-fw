@@ -249,7 +249,7 @@ def test_menu():
         if menu() == first: break
         seen.append(menu())
     seen.append(first)
-    hidden = {1, 2, 3, 5, 12, 14, 28, 30, 38, 44}   # main.c hidden_items, by the enum
+    hidden = {1, 2, 3, 5, 12, 28, 30, 38, 44}   # main.c hidden_items, by the enum
     assert set(seen) == set(range(54)) - hidden, sorted(set(range(54)) - hidden ^ set(seen))
     shot(c, 'menu_end')
     press(c, '2'); press(c, '9')            # FREQ FIND's number: refused
@@ -509,7 +509,7 @@ def check_stock(items):
         assert off[:4] == regs('3A=00C1 4E=2602 30=7846 0A=7A00'), ['%02X=%04X' % x for x in off[:6]]
         p = c.levels()
         assert not c.rf.tx_on and awake(c) and not p['TXLED'] and p['UTX_P'] and p['VTX_P'] and not c.duty(), p
-        assert c.rf.regs[0x3A] in (0x40C3, 0x44CA, 0x40CA) and c.rf.regs[0x0A] == 0x7BA0 and c.rf.regs[0x58] == 0x8405, 'not back to receive'
+        assert c.rf.regs[0x3A] in (0x40CB, 0x40C3, 0x44CA, 0x40CA) and c.rf.regs[0x0A] == 0x7BA0 and c.rf.regs[0x58] == 0x8405, 'not back to receive'
 
 
 def test_tx_as_stock_1(): check_stock(list(STOCK.items())[:3])
@@ -624,8 +624,8 @@ def test_fm_auto_presets():                 # hold 0, 0: each station once, in o
     assert c.sp_max < 0xE0, 'stack to %02X' % c.sp_max
 
 
-def hear(c, tone, limit):                   # a station with this tone from now on: main.c's heard, and how long it took
-    at = symbol(FW, '_heard')
+def hear(c, tone, limit, fw=FW):                   # a station with this tone from now on: main.c's heard, and how long it took
+    at = symbol(fw, '_heard')
     c.rf.dbm, c.rf.tone, t = lambda f: -70 if f == 14550000 else -128, lambda f: tone, c.icount
     got = lambda: c.xram[at] | c.xram[at + 1] << 8
     c.run(limit, until=lambda: got())
@@ -633,13 +633,19 @@ def hear(c, tone, limit):                   # a station with this tone from now 
     return got(), (c.icount - t) / 800_000
 
 
-def test_tone_seek_ctcss():                 # the tone a station sends is found; 6 copies it to RX and TX
-    c = boot()
-    got, s = hear(c, 1000, 20_000_000)
+def test_tone_seek_ctcss():                 # the tone a station sends is found; holding 6 copies it to RX and TX
+    c = boot(fw=FW_TX)
+    got, s = hear(c, 1000, 20_000_000, FW_TX)
     c.run(2_000_000); shot(c, 'heard')
     assert got == 1000 and s < 8, (got, s)
-    press(c, '6'); c.run(2_000_000)
-    assert tuned(c) == 14550000 and c.rf.regs[0x4A] == 10000 and c.levels()['AMP'], 'not copied'
+    longpress(c, '6'); c.run(2_000_000)
+    assert c.rf.regs[0x3A] == 0x40C3 and c.rf.regs[0x4A] == 10000 and c.levels()['AMP'], 'not copied to RX'
+    c.rf.tone = lambda f: 0
+    c.rf.dbm = lambda f: -128; c.run(1_600_000); c.rf.dbm = lambda f: -70 if f == 14550000 else -128
+    c.run(3_000_000); assert not c.levels()['AMP'], 'opened without the tone'
+    c.rf.dbm = lambda f: -128; c.run(800_000)
+    c.key = 'PTT'; c.run(2_000_000)
+    assert c.rf.tx_on and c.rf.regs[0x4E] == 0x2702 and c.rf.regs[0x4A] == 10000, 'not copied to TX'
 
 
 def test_tone_seek_overs():                 # the first tone, the last, and one found over two transmissions; none on a closed squelch
@@ -677,6 +683,32 @@ def notes(heard):                           # the pitches in order, each with it
         if not out or abs(out[-1][0] - f) > 12: out.append([f, v, v])
         else: out[-1][1:] = max(out[-1][1], v), v
     return out
+
+
+def check_heard(tone, talks):               # a station's 55 Hz tail shuts the speaker till its carrier goes, at any moment
+    for talk in talks:
+        c = boot()
+        amp = lambda: c.levels()['AMP'] and not c.rf.regs[0x30] & 0x80     # the chip mutes at once, the amplifier goes after the redraw
+        c.rf.dbm, c.rf.tone = lambda f: -70 if f == 14550000 else -128, lambda f: tone
+        c.run(talk); assert amp(), 'the station is not heard'
+        if tone: assert c.xram[symbol(FW, '_heard')] == tone & 255
+        c.rf.tone = lambda f: 550
+        t = c.icount; assert c.run(80_000, until=lambda: not amp()), ('the tail did not shut it', tone, talk)
+        while c.icount - t < 200_000: c.run(4000); assert not amp(), 'opened again in the tail'
+        c.rf.tone, c.rf.dbm = lambda f: 0, lambda f: -128
+        c.run(1_600_000); assert not amp()
+        c.rf.dbm = lambda f: -70 if f == 14550000 else -128
+        assert c.run(8_000_000, until=amp), 'the next over is not heard'
+
+
+def test_tail_heard(): check_heard(0, (1_200_000, 1_310_000, 1_420_000, 1_600_000))     # CTCSS tried
+def test_tail_heard_dcs(): check_heard(0, (14_400_000,))                               # DCS tried
+def test_tail_heard_found(): check_heard(670, (1_600_000, 1_700_000))                  # the tone found
+def test_tail_not_67():
+    c = boot()                              # another low tone is no tail
+    c.rf.dbm, c.rf.tone = lambda f: -70 if f == 14550000 else -128, lambda f: 670
+    c.run(1_600_000)
+    for _ in range(400): c.run(4000); assert c.levels()['AMP'], '67.0 Hz taken for a tail'
 
 
 def test_sounds():                          # tones.c's tunes on the MCU's tone pin: the notes, fading; then silence
@@ -720,6 +752,35 @@ def test_tx_after_seek():                   # TX in the middle of a seek sends w
         r = {k: c.rf.regs.get(k) for k in (0x3A, 0x41, 0x44, 0x4A, 0x4B, 0x4D, 0x4E, 0x58, 0x59)}
         if want: assert {k: v for k, v in r.items() if k != 0x4B} == {k: v for k, v in want.items() if k != 0x4B}, (r, want)
         want = r
+
+
+def check_tail(*cases):                     # TAIL TONE: ON 55 Hz, OFF none, REVERSE the channel's tone turned, 55 Hz without one
+    for opt, tone, want in cases:
+        c = boot(fw=FW_TX)
+        cfg = static_at(FW_TX, 'cfg'); c.xram[cfg + 9] = c.xram[cfg + 9] & ~12 | opt
+        c.xram[symbol(FW_TX, '_bk_opt')] = c.xram[cfg + 9]
+        c.rf.dbm, c.rf.tone = lambda f: -70 if f == 14550000 else -128, lambda f: tone
+        at = symbol(FW_TX, '_heard')
+        if tone:
+            assert c.run(30_000_000, until=lambda: c.xram[at] | c.xram[at + 1]); c.run(2_000_000)
+            longpress(c, '6'); c.run(2_000_000)
+        c.rf.dbm = lambda f: -128; c.run(800_000)
+        c.key = 'PTT'; c.run(2_000_000); assert c.rf.tx_on
+        assert c.rf.regs[0x4E] == (0x2402 if tone & 0x8000 else 0x2702 if tone else 0x2102), 'not the tone asked for'
+        w = len(c.rf.writes); c.key = None
+        t = c.icount; c.run(2_000_000, until=lambda: not c.rf.tx_on); ms = (c.icount - t) / 800
+        got, at = c.rf.writes[w:], [i for i, x in enumerate(c.rf.writes[w:]) if x == (0x30, 0x7846)]
+        if want is None: assert not at and ms < 150, (opt, tone, at, ms)
+        else:
+            assert len(at) == 1 and ms > 230, (opt, tone, at, ms)
+            assert [v for r, v in got[:at[0]] if r == 0x4E][-1] == want, (opt, tone, got[:8])
+        c.run(400_000); assert c.rf.regs[0x4E] >> 14 == 0 and c.rf.rx_on
+
+
+def test_tx_tail_on(): check_tail((0, 0, 0x2602), (0, 670, 0x2602))
+def test_tx_tail_off(): check_tail((4, 670, None), (4, 0, None))
+def test_tx_tail_reverse(): check_tail((8, 670, 0xA602), (8, 0, 0x2602))
+def test_tx_tail_reverse_dcs(): check_tail((8, 0x8000 | 0o23, 0x2602))
 
 
 def test_tx_mic():                          # MIC GAIN 0, 5 (stock's 15) and 9; the level bar
