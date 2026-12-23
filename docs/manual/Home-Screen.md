@@ -126,7 +126,7 @@ until you let go of PTT.
 | `SQUELCH IS OPEN` | A scan can't start with the squelch at 0 or monitor on |
 | `SAVED CH 005` / `SAVE FAILED` | Hold **MENU**'s save worked, or didn't |
 | `LOW BATTERY` | Under 6.8 V: charge it soon |
-| `TX NOT ALLOWED`, `TX LOCKED CHANNEL`, `BUSY: NO TX`, `BATTERY LOW: NO TX`, `PTT HELD: LET GO`, `LOCKED: NO TX` | PTT was refused: see [Transmitting](Transmitting) |
+| `TX NOT ALLOWED`, `TX BLOCKED`, `TX LOCKED CHANNEL`, `BUSY: NO TX`, `BATTERY LOW: NO TX`, `PTT HELD: LET GO`, `LOCKED: NO TX` | PTT was refused: see [Transmitting](Transmitting) |
 
 On a memory channel the slot looks like this. `M4` replaces `VFO`, the channel's name sits above the
 frequency, and the line under the mode shows its tones: here `TD754I` is sent when you talk and

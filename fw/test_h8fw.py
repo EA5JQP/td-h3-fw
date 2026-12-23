@@ -450,6 +450,18 @@ def test_pc_link():
     assert r[:4] == b'W\x0d\x40\x20' and r[4:36] == bytes(ee[0x0D40:0x0D60]) and r[36] == sum(r[4:36]) & 255, r.hex()
 
 
+def test_no_cal_stock():                    # the TD-H3's power table never goes onto a TD-H8
+    ee = eeprom(); ee[0x1FF0] = 0xFF
+    c = boot(ee, fw=FW_TX)
+    press(c, 'MENU'); press(c, '4'); press(c, '8'); press(c, 'MENU')
+    c.run(3_000_000); del c.uart_out[:]
+    for m in (b'PVOJH\x1c\x14', b'\x02', b'\x06'): c.uart_in += m; c.run(2_000_000)
+    assert bytes(c.uart_out).endswith(b'\x06')
+    was = bytes(c.ee.mem); del c.uart_out[:]
+    c.uart_in += b'CAL-STOCK'; c.run(4_000_000)
+    assert bytes(c.ee.mem) == was and not c.uart_out, bytes(c.uart_out)
+
+
 CAL = bytes(range(20, 68))                  # each byte of the power table its own number
 
 
@@ -536,7 +548,11 @@ def test_tx_refused_radio():
     for cal in (b'\xff' * 48, b'\0' * 48):
         c = tx_boot(cal=cal); key_up(c); assert not c.rf.tx_on and not c.peak
     ee = eeprom(); ee[0x1FF0] = 0xFF
-    c = boot(ee, fw=FW_TX); key_up(c); assert not c.rf.tx_on
+    c = boot(ee, fw=FW_TX); c.run(4_000_000); home = pixels(c)
+    key_up(c); assert not c.rf.tx_on
+    shot(c, 'tx_blocked')
+    c.key = None; c.run(1_500_000); assert pixels(c) != home
+    press(c, 'EXIT'); c.run(4_000_000); assert pixels(c) == home, 'TX BLOCKED left something on the screen'
     c = tx_boot(); c.adc = 1900; c.run(12_000_000); key_up(c); assert not c.rf.tx_on, 'keyed on a flat battery'
     shot(c, 'tx_batt')
     ee = eeprom(); ee[0x1F50:0x1F80] = CAL

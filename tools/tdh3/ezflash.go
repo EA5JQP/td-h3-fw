@@ -227,7 +227,7 @@ func flashImage(port, path string, img []byte, ask, force bool) error {
 	}
 	defer stopLive()
 	var before string
-	var inFlash bool
+	var inFlash, saved bool
 	if many != nil {
 		port, before, inFlash = pickCable(many)
 		say("")
@@ -245,11 +245,26 @@ func flashImage(port, path string, img []byte, ask, force bool) error {
 		before, inFlash = findRadio(port, 3*time.Second, nil)
 		sp.stop()
 	default:
+		told := false
 		sp := spin("looking for the radio: switch it on")
-		before, inFlash = findRadio(port, 0, func() {
-			sp.set("no answer yet: switch the radio on (MENU, REMOTE on shows its version), or hold " + flashKey + " and switch it on to flash")
+		before, inFlash, saved, err = waitAndSave(func() (string, bool) {
+			ver, flashMode := findRadio(port, 4*time.Second, nil)
+			if ver == "" && !flashMode && !told {
+				sp.set("no answer yet: switch the radio on (MENU, REMOTE on shows its version), or hold " + flashKey + " and switch it on to flash")
+				told = true
+			}
+			return ver, flashMode
+		}, func() (bool, error) {
+			read, err := keepCalibration(port, radioState{}, false, &waiting{func() { sp.stop(); sp = nil }})
+			if sp == nil && err == nil { // it answered; read or not, now it waits for flash mode
+				sp = spin(holdKey())
+			}
+			return read, err
 		})
 		sp.stop()
+		if err != nil {
+			return err
+		}
 	}
 	show(stIdle, caption(ambS, "open firmware flasher"))
 	if err := boardFits(before, img); err != nil {
@@ -259,14 +274,21 @@ func flashImage(port, path string, img []byte, ask, force bool) error {
 	switch {
 	case inFlash:
 		okLine("radio found, in flash mode")
-	case before == "":
-		say(noteS.Render("[--]") + " radio not answering (off, or REMOTE off): you'll switch it on holding " + flashKey + " next")
+	case before == "": // said below, if it really doesn't answer
 	default:
 		was = before
 		if before[0] >= '0' && before[0] <= '9' {
 			was = "v" + before
 		}
 		okLine("radio found, running " + valS.Render(was))
+	}
+	if !saved {
+		if saved, err = keepCalibration(port, radioState{inFlash, before != ""}, ask, nil); err != nil {
+			return err
+		}
+	}
+	if before == "" && !inFlash && !saved {
+		say(noteS.Render("[--]") + " radio not answering (off, or REMOTE off): you'll switch it on holding " + flashKey + " next")
 	}
 	// No Enter to confirm: nothing on the radio changes until someone holds PTT (or switches it on
 	// with PTT held), and that is the confirmation.
@@ -291,6 +313,7 @@ func flashImage(port, path string, img []byte, ask, force bool) error {
 		show(stDone, caption(ambS, "v"+ver+" flashed"))
 	}
 	stats := noteS.Render(fmt.Sprintf("(was %s, %s, %.1f KB/s)", was, took.Round(time.Second), float64(len(img))/1024/took.Seconds()))
+	holdWindow = holdWindow || after != ver
 	switch {
 	case after == ver:
 		okLine(okS.Render("v" + ver + " is running on your radio"))
@@ -349,10 +372,14 @@ var (
 func hold(p io.Closer) { stopMu.Lock(); held = p; stopMu.Unlock() }
 
 // doubleClicked: opened with no command, so its window closes as soon as tdh3 exits.
-var doubleClicked = len(os.Args) == 1
+// The new flasher an update starts in such a window is told so (runFlasher).
+var doubleClicked = len(os.Args) == 1 || os.Getenv(updatedEnv) == "window"
+
+// holdWindow: the flash finished, but with a warning to read before the window closes.
+var holdWindow bool
 
 // closeWait keeps a double-clicked window open until a key after an error or a stop, so the message
-// can be read (the system closes the window as tdh3 ends). A success just ends.
+// can be read (the system closes the window as tdh3 ends). A success with no warning just ends.
 // onReader: called on readKeys' own goroutine, the one reading stdin once a flash has begun.
 func closeWait(onReader bool) {
 	if !doubleClicked || !isTerm(os.Stdin) || !isTerm(os.Stdout) {

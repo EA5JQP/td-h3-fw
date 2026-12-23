@@ -97,13 +97,14 @@ func newer(a, b string) bool {
 	return !pa && pb
 }
 
-func get(url string) ([]byte, error) {
+// get fetches url; on, if not nil, hears how much of it is in, 0 to 1.
+func get(c *http.Client, url string, on func(float64)) ([]byte, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "tdh3")
-	resp, err := web.Do(req)
+	resp, err := c.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -111,15 +112,31 @@ func get(url string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s: %s", url, resp.Status)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20+1))
+	var body io.Reader = resp.Body
+	if on != nil && resp.ContentLength > 0 {
+		body = io.TeeReader(body, &counter{size: resp.ContentLength, on: on})
+	}
+	b, err := io.ReadAll(io.LimitReader(body, 64<<20+1))
 	if err == nil && len(b) > 64<<20 {
 		err = fmt.Errorf("%s: over 64 MB", url)
 	}
 	return b, err
 }
 
-func latestRelease() (*ghRelease, error) {
-	b, err := get(releaseAPI)
+// counter reports the bytes written to it as a part of size.
+type counter struct {
+	n, size int64
+	on      func(float64)
+}
+
+func (c *counter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	c.on(float64(c.n) / float64(c.size))
+	return len(p), nil
+}
+
+func latestRelease(c *http.Client) (*ghRelease, error) {
+	b, err := get(c, releaseAPI, nil)
 	if err != nil {
 		return nil, fmt.Errorf("can't reach GitHub to look for a new release: %w", err)
 	}
@@ -132,7 +149,8 @@ func latestRelease() (*ghRelease, error) {
 
 // fetchFlasher downloads the release's asset name, SHA256SUMS and SHA256SUMS.sig, checks the
 // signature with key and then the checksum, and returns the flasher program (unzipped for a Mac).
-func fetchFlasher(r *ghRelease, name string, key ed25519.PublicKey) ([]byte, error) {
+// on hears the program's download go by.
+func fetchFlasher(c *http.Client, r *ghRelease, name string, key ed25519.PublicKey, on func(float64)) ([]byte, error) {
 	var files [3][]byte
 	for i, n := range []string{"SHA256SUMS", "SHA256SUMS.sig", name} {
 		url := r.asset(n)
@@ -143,7 +161,11 @@ func fetchFlasher(r *ghRelease, name string, key ed25519.PublicKey) ([]byte, err
 			return nil, fmt.Errorf("release %s has no %s; nothing was changed", r.Tag, n)
 		}
 		var err error
-		if files[i], err = get(url); err != nil {
+		prog := on
+		if n != name {
+			prog = nil
+		}
+		if files[i], err = get(c, url, prog); err != nil {
 			return nil, fmt.Errorf("download %s: %w", n, err)
 		}
 	}
@@ -259,6 +281,47 @@ func init() {
 	}
 }
 
+var (
+	checkWait = 3 * time.Second // how long a start waits for GitHub before it goes on without
+	fetchWait = 2 * time.Minute // and for the download
+)
+
+// updatedEnv marks the flasher that an update starts, so it doesn't look for an update again.
+const updatedEnv = "TDH3_UPDATED"
+
+// startUpdate is a start's look for a newer release than cur, this flasher's own. A newer one is
+// fetched behind one line with a bar, takes this one's place and flashes (done). Otherwise the start
+// goes on: without a word if there's no internet, no answer in checkWait or nothing newer, and with
+// a warning if the update failed. It runs before watchStop, whose readKeys never lets go of stdin:
+// the new flasher needs the keys.
+func startUpdate(cur, port string, rx bool) (done bool, err error) {
+	if os.Getenv(updatedEnv) != "" || !release.MatchString(cur) { // or built from source, or a test build
+		return false, nil
+	}
+	sp := spin("looking for a newer version")
+	r, err := latestRelease(&http.Client{Timeout: checkWait})
+	sp.stop()
+	if err != nil || !newer(r.Tag, cur) {
+		return false, nil
+	}
+	last := -1
+	draw := func(f float64) {
+		if pct := int(f * 100); pct != last {
+			last = pct
+			fmt.Fprintf(out, "\r\x1b[2K  Updating to %s  %s", valS.Render(strings.TrimPrefix(r.Tag, "v")), bar(f, 30))
+		}
+	}
+	draw(0)
+	exe, err := installFlasher(&http.Client{Timeout: fetchWait}, r, draw)
+	if err != nil {
+		fmt.Fprint(out, "\r\x1b[2K")
+		warnLine(fmt.Sprintf("couldn't update to %s (%v); flashing v%s", r.Tag, err, cur))
+		return false, nil
+	}
+	fmt.Fprintln(out)
+	return true, runFlasher(exe, port, rx)
+}
+
 func updateCmd(port *string) *cobra.Command {
 	var noFlash, rx bool
 	c := &cobra.Command{
@@ -278,11 +341,13 @@ func updateCmd(port *string) *cobra.Command {
 }
 
 func runUpdate(port string, noFlash, rx bool) error {
-	name, err := assetName(runtime.GOOS, runtime.GOARCH)
-	if err != nil {
+	if _, err := assetName(runtime.GOOS, runtime.GOARCH); err != nil {
 		return err
 	}
-	r, err := latestRelease()
+	if err := noUpdate(port, findRadio); err != nil {
+		return err
+	}
+	r, err := latestRelease(web)
 	if err != nil {
 		return err
 	}
@@ -301,24 +366,42 @@ func runUpdate(port string, noFlash, rx bool) error {
 	} else {
 		logger.Info("this tdh3 was built from source, so it never counts as up to date: getting the newest release", "release", r.Tag)
 	}
-	bin, err := fetchFlasher(r, name, releaseKey)
+	exe, err := installFlasher(web, r, nil)
 	if err != nil {
 		return err
-	}
-	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
-	}
-	if err != nil {
-		return err
-	}
-	if err := replaceExe(exe, bin, runtime.GOOS == "windows"); err != nil {
-		return fmt.Errorf("can't replace %s (%w): download the new flasher from the release page instead", exe, err)
 	}
 	logger.Info("flasher updated", "version", r.Tag, "file", exe)
 	if noFlash {
 		return nil
 	}
+	return runFlasher(exe, port, rx)
+}
+
+// installFlasher puts release r's flasher in this one's place and returns where that is.
+var installFlasher = func(c *http.Client, r *ghRelease, on func(float64)) (string, error) { // a var: tests stand in for it
+	name, err := assetName(runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return "", err
+	}
+	bin, err := fetchFlasher(c, r, name, releaseKey, on)
+	if err != nil {
+		return "", err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if p, err := filepath.EvalSymlinks(exe); err == nil { // it fails on some Windows drives, where the path as it is will do
+		exe = p
+	}
+	if err := replaceExe(exe, bin, runtime.GOOS == "windows"); err != nil {
+		return "", fmt.Errorf("can't replace %s (%w): download the new flasher from the release page instead", exe, err)
+	}
+	return exe, nil
+}
+
+// runFlasher runs the new flasher's flash in this window and waits for it.
+var runFlasher = func(exe, port string, rx bool) error { // a var: tests stand in for it
 	args := []string{"flash"}
 	if port != "" {
 		args = append(args, "-p", port)
@@ -327,6 +410,11 @@ func runUpdate(port string, noFlash, rx bool) error {
 		args = append(args, "--rx")
 	}
 	cmd := exec.Command(exe, args...)
+	mark := "=1"
+	if doubleClicked { // the new one holds the window for a warning or an error, so this one doesn't
+		mark, doubleClicked = "=window", false
+	}
+	cmd.Env = append(os.Environ(), updatedEnv+mark)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	sig := make(chan os.Signal, 1) // Ctrl-C is the new flasher's to handle: this one waits for it
 	signal.Notify(sig, os.Interrupt)

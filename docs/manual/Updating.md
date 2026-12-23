@@ -6,7 +6,7 @@
 |---|---|
 | Get the flasher | Download the one for your computer from the newest release: the firmware is inside it ([below](#get-the-flasher)) |
 | Flash the first time (radio still on TIDRADIO's firmware) | Open the flasher, then switch the radio off, hold **PTT** and switch it on, let go after 2 s |
-| Update to the newest release | `tdh3 update`: fetches the newest flasher, checks it, then flashes ([below](#updating-with-tdh3-update)) |
+| Update to the newest release | Open the flasher: it updates itself first ([below](#updating-the-flasher)). Or `tdh3 update` |
 | Flash new firmware | Radio on with REMOTE on: open the flasher, then press and hold **PTT** when it says so; let go at **flash mode** |
 | Flash with the radio off (or REMOTE off) | `tdh3 flash`, then switch the radio off, hold **PTT** and switch it on, let go after 2 s |
 | Flash the receive-only build | `tdh3 flash --rx` |
@@ -16,6 +16,7 @@
 | The flasher keeps saying **plug the radio's USB-C cable into the computer** | Check the cable carries data; on a TD-H3 Plus it never finds one: this firmware is for the TD-H3 only |
 | Flash with two radios plugged in | The flasher lists them, numbered: type the number of the one to flash |
 | `no answer from flash mode` | Switch off, hold **PTT**, switch on again |
+| `no good answer in 25 tries`, or `lost the radio's cable` | Use another cable, or a USB port on the computer itself instead of a hub, and flash again |
 | Check the version afterwards | **MENU**, **5** **4** (VERSION) |
 | Back up the radio first | **MENU**, **4** **8** (PC LINK), **MENU**, then `tdh3 eeprom backup my-radio-backup.bin` |
 | Reset every setting to its default | **MENU**, **4** **8** (PC LINK), **MENU**, then `tdh3 reset` ([below](#resetting-every-setting-to-its-default)) |
@@ -108,6 +109,9 @@ and typing `tdh3 flash` do the same thing.
    says (**running v0.59.7**, **in flash mode** or **not answering**), and you type the number of
    the one to flash. Not sure which is which? Unplug the others and start again.
 
+   Then it saves the radio's whole memory in a `backups` folder, if it can, and looks at the
+   [power calibration](#the-power-calibration) in it.
+
    Nothing on the radio changes until you hold PTT in the next step, so there's nothing to confirm
    here. (In a script, `tdh3 flash --yes` waits for the radio as long as it takes; it can't ask which
    radio, so with several cables give it one with `-p`, as in `tdh3 -p /dev/ttyUSB1 flash`;
@@ -141,9 +145,39 @@ and typing `tdh3 flash` do the same thing.
    **Ctrl-C** stops it at any step. Before the radio starts erasing nothing on it has changed;
    after that it stays in flash mode with its screen dark, so run `tdh3 flash` again.
 
-   Opened with a double-click, the window waits for **Enter** before it closes, so you can read
-   how it went. It all stays in the window you started it in: nothing scrolls. In a window too small for it,
+   Opened with a double-click, the window closes by itself once the new firmware is running. If there's
+   an error or a warning to read, it stays open until you press a key. It all stays in the window you started it in: nothing scrolls. In a window too small for it,
    or piped into a file, it prints plain lines with a bar instead.
+
+### The power calibration
+
+Each radio has a small table in its memory that tells it how hard to drive its transmitter. Without
+it this firmware won't transmit ([TX BLOCKED](Transmitting#tx-blocked)). Flashing this firmware
+never touches the table, but some other firmware writes over it. So keep a backup from before you
+try any other firmware. The flasher makes one whenever it can read the radio:
+
+| The radio | What the flasher does |
+|---|---|
+| Switched on, with TIDRADIO's firmware | Saves a backup |
+| In PC LINK (**MENU**, **4** **8**, **MENU**), with this firmware | Saves a backup |
+| REMOTE on, with this firmware | Can't read it: says **calibration not saved** |
+| Off, or in flash mode | Can't read it: says **calibration not saved** |
+| With some other firmware | May not be able to read it: says **calibration not saved** |
+
+After **calibration not saved** you can stop with **Ctrl-C**, do what it says and start again, or
+just go on with the flash.
+
+When it has a backup it says what it found:
+
+- **TIDRADIO's standard table**: the one TIDRADIO's own firmware writes on a blank radio. Keep the
+  file.
+- **isn't TIDRADIO's standard table**: it could be a table tuned for your radio, or one that other
+  firmware changed. The flasher can't tell, so don't count on it as the original.
+- **NOT the factory calibration**: the table is missing or holds something else. Keep any older
+  backup you have. With none, flash, then run [`tdh3 calibration reset`](Transmitting#tx-blocked).
+
+In the last two cases it waits for **Enter** before going on. With `--yes`, or `tdh3 firmware flash IMAGE`, it only says so.
+If it can read the radio but can't save the file, it stops and flashes nothing.
 
 If the radio was already in flash mode when you started (left there by an earlier try), the flasher
 says **radio found, in flash mode** and goes straight on. If the radio stops answering in flash
@@ -157,6 +191,21 @@ PTT and switch it on (the old way in step 3), and it carries on by itself:
   [ok] erased
 ```
 
+The radio checks each piece of the firmware as it stores it, and the flasher goes on only when the
+radio says that piece is right. If a cable or USB hub spoils something on the way, the flasher sends
+it again and tells you at the end how many pieces (blocks) that took:
+
+```
+  [!!] 3 of 1885 blocks resent: bad cable or hub
+```
+
+The flash is good, but a shorter cable, or a USB port on the computer itself, is the better choice
+next time. If it says that blocks **reached the radio damaged: flash it again**, do that with
+the radio plugged into the computer itself: the radio's own check can miss a wrong byte when many
+pieces arrive damaged. If a piece doesn't get through in 25 tries, the flasher stops with **no good answer**.
+The radio stays in flash mode with its screen dark, and nothing is broken: change the cable or the
+port and flash again.
+
 If the last line is amber instead of green, the flash went through but the radio didn't
 answer over the cable (REMOTE off): check MENU → VERSION (item 54) yourself.
 
@@ -165,10 +214,26 @@ answer over the cable (REMOTE off): check MENU → VERSION (item 54) yourself.
 Unplug the USB cable when you're done listening: plugged into a computer it puts noise on the
 receiver and weak stations cut out.
 
-## Updating with `tdh3 update`
+## Updating the flasher
 
 Once you have the flasher, it can fetch the next release by itself, so you don't have to download
 it again. It needs the internet.
+
+Each time you open the flasher it asks GitHub whether there's a newer release. If there is, it
+updates itself and goes straight on to flash the new firmware, all in the same window. You see one line:
+
+```
+Updating to 0.72.0  ██████████████████████████████  100%
+```
+
+It checks the download before using it. With no internet, or nothing newer, it goes straight on
+with the version it has; if the update fails, it says why and does the same. To flash the version it
+has without looking, use `tdh3 flash --force`; `tdh3 flash --yes` and `tdh3 firmware flash FILE` don't
+look either.
+
+### With `tdh3 update`
+
+`tdh3 update` does the same from a terminal:
 
 1. Plug the radio in and leave it on with REMOTE on, as in [Flash](#flash), step 1.
 2. In a terminal in the flasher's folder, type `tdh3 update` (`.\tdh3.exe update` on

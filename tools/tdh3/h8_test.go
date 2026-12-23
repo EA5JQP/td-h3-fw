@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // h8Radio is cloneRadio as a TD-H8: its hello, its own map (mem), and silence for the TD-H3's hello.
@@ -200,7 +201,7 @@ func TestLateAnswerDoesNotPickTheWrongRadio(t *testing.T) {
 		return nil
 	}
 	r := &radioPort{clonePort: closer{f}}
-	if !r.whichRadio() || r.h8 {
+	if !r.whichRadio(20) || r.h8 {
 		t.Errorf("h8 = %v", r.h8)
 	}
 }
@@ -275,6 +276,67 @@ func TestFlashKeyAndBoard(t *testing.T) {
 	for _, name := range []string{"td-h3.bin", "td-h8.bin"} { // a built image, when there is one
 		if b, err := os.ReadFile(filepath.Join("../../fw/build", name)); err == nil && h8Image(b) != slices.Contains([]string{"td-h8.bin"}, name) {
 			t.Errorf("%s: h8Image %v", name, h8Image(b))
+		}
+	}
+}
+
+// The TD-H8 keeps its own power table: no TD-H3 one, no TD-H3 flasher, and no other radio's firmware.
+func TestH8KeepsItsCalibration(t *testing.T) {
+	inTemp(t)
+	mem := seededEEPROM()
+	mem[0x1FF0] = 0xFF // even with its own lost
+	f, writes := h8Radio(t, mem)
+	openH8(t, f)
+	err := runCalReset("/dev/fake", true, false)
+	if err == nil || !strings.Contains(err.Error(), "TD-H8") || len(*writes) != 0 {
+		t.Errorf("%v, wrote %X", err, *writes)
+	}
+	for _, w := range f.sent {
+		if string(w) == "CAL-STOCK" {
+			t.Error("asked for the TD-H3's table")
+		}
+	}
+}
+
+func TestFlashChecksTheRadioItReads(t *testing.T) {
+	h3, h8, stock := []byte("\x02\x00TD-H3\x000.71.1\x00"), []byte("\x02\x00TD-H8\x000.71.1\x00"), []byte("\x02stock")
+	defer setFlashKey([]byte("\x02TD-H3\x00"))
+	was := out
+	defer func() { out = was }()
+	for _, c := range []struct {
+		name string
+		img  []byte
+		ok   bool
+	}{{"TD-H8's", h8, true}, {"TD-H3's", h3, false}, {"TIDRADIO's", stock, true}} {
+		inTemp(t)
+		mem := seededEEPROM()
+		mem[0x1FF0], mem[0x1FF1] = 0x85, 0x58
+		for i := range 14 { // a table of its own
+			mem[0x1F50+i], mem[0x1F60+i] = byte(30+i%3), byte(105+i%5)
+		}
+		f, writes := h8Radio(t, mem)
+		openH8(t, f)
+		var buf bytes.Buffer
+		out = &buf
+		setFlashKey(c.img)
+		_, err := keepCalibration("/dev/fake", radioState{}, true, nil) // ask: its own table is no reason to wait for Enter
+		if (err == nil) != c.ok || len(*writes) != 0 {
+			t.Errorf("%s firmware on a TD-H8: %v, wrote %X", c.name, err, *writes)
+		}
+		if c.ok && !strings.Contains(buf.String(), "the radio's own") {
+			t.Errorf("%s: %s", c.name, buf.String())
+		}
+	}
+	setFlashKey(h8)
+	if identFits([]byte("P31183\xff\xff")) == nil {
+		t.Error("the TD-H8's firmware for a TD-H3")
+	}
+}
+
+func TestNoUpdateOnH8(t *testing.T) {
+	for ver, ok := range map[string]bool{"0.71.1 TD-H8": false, "0.71.1": true, "": builtIn(false) != nil} {
+		if err := noUpdate("/dev/fake", func(string, time.Duration, func()) (string, bool) { return ver, false }); (err == nil) != ok {
+			t.Errorf("%q: %v", ver, err)
 		}
 	}
 }

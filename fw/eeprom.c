@@ -90,6 +90,12 @@ uint8_t ee_read(uint16_t a, __xdata uint8_t *buf, uint8_t n)
 }
 
 
+#ifdef BOARD_TD_H8
+#define cal_open 0                          // nothing writes the calibration
+#else
+static __bit cal_open;                      // set only inside ee_cal_stock
+#endif
+
 uint8_t ee_write(uint16_t a, const __xdata uint8_t *buf, uint8_t n)
 {
     if (a < EE_SCAN + 25 && a + n > EE_USED) maps_ok = 0;   // radio.c's copy of the channel bitmaps is stale
@@ -97,8 +103,8 @@ uint8_t ee_write(uint16_t a, const __xdata uint8_t *buf, uint8_t n)
         uint8_t k = 32 - (a & 31), ok, t;    // stay inside one 32-byte page
         if (k > n) k = n;
         // The factory TX-power calibration (0x1F50-0x1F7F) and stock's init magic (0x1FF0-0x1FFF)
-        // are never written, from any path: a page touching either is refused.
-        if (a < 0x1F80 && a + k > 0x1F50 || a + k > 0x1FF0) return 0;
+        // are never written from any path but ee_cal_stock: a page touching either is refused.
+        if (!cal_open && (a < 0x1F80 && a + k > 0x1F50 || a + k > 0x1FF0)) return 0;
         EA = 0;
         ok = addr(a);
         for (t = k; ok && t; t--) ok = tx(*buf++);
@@ -114,3 +120,24 @@ uint8_t ee_write(uint16_t a, const __xdata uint8_t *buf, uint8_t n)
     }
     return 1;
 }
+
+#ifndef BOARD_TD_H8                         // the TD-H3's table, with more power than a TD-H8's own: never there
+// The one way into the calibration, for `tdh3 calibration reset`: the power table and marker stock writes to
+// a blank memory (its 0xC7AA), run in the emulator and read back. It takes no address and no values,
+// so nothing a computer sends can put anything else there. The marker goes last: cut off part-way on
+// a radio without one, PTT still refuses. b: 50 bytes of scratch.
+uint8_t ee_cal_stock(__xdata uint8_t *b) __reentrant
+{
+    static const __code uint8_t cal[50] = {
+        0x2D, 0x32, 0x32, 0x32, 0x2D, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x39, 0x7E, 0x7F,   // 0x1F50: LOW
+        0x78, 0x82, 0x82, 0x82, 0x82, 0x78, 0x82, 0x82, 0x82, 0x82, 0x82, 0x82, 0x82, 0x82, 0x00, 0x00,   // 0x1F60: HIGH
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00,   // 0x1F70
+        0x85, 0x58};                                                                                      // 0x1FF0
+    uint8_t ok;
+    for (ok = 0; ok < 50; ok++) b[ok] = cal[ok];
+    cal_open = 1;
+    ok = ee_write(0x1F50, b, 48) && ee_write(0x1FF0, b + 48, 2);
+    cal_open = 0;
+    return ok;
+}
+#endif

@@ -119,12 +119,12 @@ func helloFor(p port) []byte {
 // whichRadio says each radio's hello in turn until one is answered. The answer could be late, to the hello before,
 // or left over from the last session (its 'E' is acked too), and the wrong map would scramble the radio's memory:
 // so the hello that seems answered has to be answered again, with the line quiet.
-func (r *radioPort) whichRadio() bool {
+func (r *radioPort) whichRadio(tries int) bool {
 	hi := func(d time.Duration) bool {
 		r.Write(helloFor(r))
 		return bytes.Equal(readN(r, 1, d), []byte{6})
 	}
-	for try := range 20 {
+	for try := range tries {
 		if !r.known {
 			r.h8 = try%2 == 1
 		}
@@ -205,7 +205,7 @@ func sendBlockH8(p port, addr int, data []byte) error {
 // ---- the menu ----
 
 // h8Hidden are the menu's items the TD-H8 leaves out (fw/main.c hidden_items); the others keep their numbers.
-var h8Hidden = []int{2, 3, 4, 6, 13, 15, 29, 31, 37, 38, 39, 45}
+var h8Hidden = []int{2, 3, 4, 6, 13, 29, 31, 39, 45}
 
 func hides(h8 bool, num int) bool { return h8 && slices.Contains(h8Hidden, num) }
 
@@ -247,6 +247,48 @@ func setFlashKey(img []byte) {
 	if flashKey = "PTT"; h8Image(img) {
 		flashKey = "the flashlight key"
 	}
+	switch flashFor = ""; {
+	case h8Image(img):
+		flashFor = "TD-H8"
+	case imageVersion("", img) != "?":
+		flashFor = "TD-H3"
+	}
+}
+
+// flashFor is the radio the image being flashed is for: "TD-H8", "TD-H3", or "" when it doesn't say (TIDRADIO's).
+var flashFor string
+
+// identFits refuses the other radio's firmware when the memory could be read: its hello tells the two apart,
+// TIDRADIO's firmware on them too, which boardFits can't.
+func identFits(ident []byte) error {
+	if m := model(isH8(ident)); flashFor != "" && flashFor != m {
+		return errors.New("the radio is a " + m + " and this firmware is for the " + flashFor + ": nothing was changed")
+	}
+	return nil
+}
+
+// noUpdate says why this flasher can't take a release's place: they are all for the TD-H3. port "": every cable. ask is findRadio.
+func noUpdate(port string, ask func(string, time.Duration, func()) (string, bool)) error {
+	why := errors.New("the releases are for the TD-H3 only, so nothing was changed: flash a TD-H8 with tdh3 firmware flash IMAGE")
+	if h8Image(builtIn(false)) {
+		return why
+	}
+	ports := []string{port}
+	if port == "" {
+		ports = radioPorts()
+	}
+	h3 := builtIn(false) != nil // a release's own flasher
+	for _, p := range ports {
+		ver, _ := ask(p, askEach, nil)
+		if strings.HasSuffix(ver, " TD-H8") {
+			return why
+		}
+		h3 = h3 || ver != ""
+	}
+	if !h3 {
+		return errors.New("can't tell which radio this is for, and the releases are for the TD-H3 only: plug in the TD-H3 with REMOTE on (MENU, REMOTE), or download its flasher from the release page")
+	}
+	return nil
 }
 
 func holdKey() string { return "switch the radio off, then hold " + flashKey + " and switch it on" }

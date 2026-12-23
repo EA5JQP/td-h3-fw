@@ -105,14 +105,14 @@ func fetch(t *testing.T, files map[string][]byte, name string, key ed25519.Publi
 	old := releaseAPI
 	releaseAPI = srv.URL + "/latest"
 	defer func() { releaseAPI = old }()
-	r, err := latestRelease()
+	r, err := latestRelease(web)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.Tag != "v9.9.9" {
 		t.Fatalf("tag %q", r.Tag)
 	}
-	return fetchFlasher(r, name, key)
+	return fetchFlasher(web, r, name, key, nil)
 }
 
 func TestFetchSigned(t *testing.T) {

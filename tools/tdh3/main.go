@@ -13,6 +13,7 @@
 //	tdh3 channels set -p /dev/ttyUSB1 88-94 --power ulow
 //	tdh3 restore -p /dev/ttyUSB1 backups/td-h3-eeprom.bin
 //	tdh3 reset -p /dev/ttyUSB1
+//	tdh3 calibration reset -p /dev/ttyUSB1
 //	tdh3 settings restore -p /dev/ttyUSB1 backups/td-h3-eeprom.bin
 //	tdh3 settings show --file my-radio.bin
 //	tdh3 settings set POWER HIGH
@@ -474,10 +475,16 @@ func main() {
 		Long: "Finds the radio's cable (-p picks one when there are several) and the firmware: the one\n" +
 			"this flasher carries (a release's; the full transmit build, --rx for receive-only), else\n" +
 			"the newest td-h3-fw-*.bin in this folder or beside tdh3, else fw/build in a copy of the\n" +
-			"source. Shows what it will do, then asks you to hold PTT: nothing changes on the radio\n" +
-			"until you do. tdh3 firmware flash IMAGE flashes any other image.",
+			"source. Shows what it will do and saves the radio's memory in backups/ if it can read it, then\n" +
+			"asks you to hold PTT: nothing changes on the radio until you do. tdh3 firmware flash IMAGE flashes any other image.\n" +
+			"First it looks for a newer release and updates itself to it (not with --yes or --force).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if own := builtIn(false); own != nil && !h8Image(own) && !yes && !force && isTerm(os.Stdin) && isTerm(os.Stdout) {
+				if done, err := startUpdate(imageVersion("", own), port, rx); done || err != nil {
+					return err
+				}
+			}
 			path, img, err := newestImage(rx)
 			if err != nil {
 				return err
@@ -489,7 +496,7 @@ func main() {
 	ez.Flags().BoolVarP(&yes, "yes", "y", false, "for scripts: wait for the radio as long as it takes (several cables need -p)")
 	ez.Flags().BoolVar(&force, "force", false, "flash a build that isn't a tagged release (\"0.54.2-1\", \"+\")")
 
-	root.AddCommand(ez, eeprom, channels, whole, backupsCmd(), diffCmd(&port), reset, settings, firmware, remote, updateCmd(&port))
+	root.AddCommand(ez, eeprom, channels, whole, backupsCmd(), diffCmd(&port), calCmd(&port), reset, settings, firmware, remote, updateCmd(&port))
 	root.Args, root.RunE = cobra.NoArgs, ez.RunE // no command (a double-click): flash
 	ver := "built from source"                   // a release flasher is the version of the firmware inside it
 	if img := builtIn(false); img != nil {
@@ -499,6 +506,9 @@ func main() {
 	if err != nil {
 		closeWait(false) // a double-clicked window keeps an error on screen; a success just ends
 		os.Exit(1)
+	}
+	if holdWindow {
+		closeWait(false)
 	}
 }
 

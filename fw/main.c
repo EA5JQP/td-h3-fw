@@ -168,6 +168,7 @@ static uint8_t t_tail;                     // a 55 Hz squelch tail was heard: au
 static __bit low_batt;
 enum { PEEK_NONE, PEEK_OTHER, PEEK_PRIO, PEEK_WX };
 __bit wxm;                           // weather mode on
+static __bit blocked;                // PTT with no TX calibration: TX BLOCKED fills the screen till a key
 static __xdata uint8_t wx_tone;              // weather mode: the 1050 Hz alert tone was heard at the last look
 __bit rang;                          // BELL: a call came in, the status bar shows a bell till a key
 static __xdata uint8_t wx_ch;               // its NOAA channel, 0-6 for WX1-WX7, kept for next time
@@ -931,6 +932,7 @@ void dt_line(void) __reentrant      // the bottom line while transmitting: "DTMF
 
 const __code char *__data note;                 // one-off message on the bottom line, gone at the next key or after 3 s
 static uint16_t t_note;                     // when it went up: 0 not yet stamped (main() does)
+static const char __code blocked_s[] = "TX BLOCKED";
 static const char __code low_s[] = "LOW BATTERY";   // the one note that stays until a key
 
 uint16_t batt_cal(void) { return batt_mv() + 20 * cfg.bcal; }   // mV with BATTERY CAL's 20 mV steps
@@ -1046,6 +1048,24 @@ static void draw_main(void)
         lcd_text(MIDX(4), 86, buf, 2, P_FG);
         return;
     }
+#ifndef NO_TX
+    if (blocked) {                          // ptt() cleared the screen: a redraw goes over itself, no flicker
+        static const __code label_t l[] = {
+            {MIDX(4), 15, 2, P_RED, blocked_s},
+            {0, 36, 1, P_FG, "This radio's factory"}, {0, 47, 1, P_FG, "power calibration was"}, {0, 58, 1, P_FG, "overwritten or lost."},
+#ifdef BOARD_TD_H8                          // tdh3 has no table for it
+            {0, 76, 1, P_ACC, "TRANSMIT IS OFF"}, {0, 88, 1, P_FG, "It still receives."},
+#else
+            {0, 72, 1, P_ACC, "TO FIX IT"},
+            {0, 83, 1, P_FG, "On a computer, run:"},   // the command, wrapped: its last word under its second
+            {0, 94, 1, P_FG, "tdh3 calibration"}, {5 * 6, 105, 1, P_FG, "reset"},
+#endif
+            {0, BOT_Y, 1, P_DIM, "any key to close"}};
+        draw_labels(l, sizeof l / sizeof l[0]);
+        lcd_icon(MIDX(60), 3, icon_warn, P_RED);
+        return;
+    }
+#endif
     lcd_fillp(0, 9, W, 1, P_BAR);            // under the status bar
     for (uint8_t i = 0; i < 2; i++) {       // each slot, then the rows between it and the meter in its tint
         slot_drawn(i);                      // (bg when none): a slot heard or transmitting runs to the meter
@@ -1883,6 +1903,7 @@ static void on_key(uint8_t k) __reentrant
     if (note) { note = 0; dirty = 1; }
     if (asleep) { wake(); }
     if (alert) { unpeek(); dirty = 1; return; }
+    if (blocked) { blocked = 0; lcd_clear(); dirty = 1; return; }
     if (k == K_SIDE2) return;               // the flashlight: torch_run() times the presses, locked, in the menu, anywhere
     if (locked) {
         if (lng && k == K_LOCK) { locked = 0; dirty = 1; chime_ok(); }
@@ -2465,6 +2486,7 @@ static void ptt(void) __reentrant
     if (want > 1) { want = 2; if (vox_wants()) { want = cfg.act; v = 1; } }   // v: VOX keys it
     if (want == 0 && peek == PEEK_OTHER) want = !cfg.act;   // dual watch: PTT answers the slot you're hearing
     if (want < 2 && !tx && menu == 0xFF && !saving) {     // keypad lock stops stray presses; PTT only with KEY LOCK KEYS+PTT
+        if (blocked) { blocked = 0; lcd_clear(); dirty = 1; key_held = K_NONE; return; }   // any key closes it, PTT too
         if (locked && cfg.klock) { refuse("LOCKED: NO TX"); return; }   // before PTT-B can move to slot B
         vox_tx = v;
         scanning = 0;
@@ -2476,8 +2498,11 @@ static void ptt(void) __reentrant
         // the chip's squelch, 30 ms on, says if the channel is busy.
         else if (ch.bcl && (open || (delay_ms(30), bk_sql_open()))) refuse("BUSY: NO TX");
         else if (batt_cal() < 6500) refuse("BATTERY LOW: NO TX");
-        else if (radio_tx(1)) { tx = 1; m_wait = 0; stamp(&t_tx); open = 0; tot_warned = dtmf_n = dt_on = dt_mem = 0; dirty = 1; }
-        else refuse("TX NOT ALLOWED");
+        else if ((v = radio_tx(1)) == 1) { tx = 1; m_wait = 0; stamp(&t_tx); open = 0; tot_warned = dtmf_n = dt_on = dt_mem = 0; dirty = 1; }
+        else {
+            refuse(v ? blocked_s : "TX NOT ALLOWED");
+            if (v && !vox_tx) { blocked = 1; note = 0; lcd_clear(); }   // the whole screen; VOX only its line: a noisy room would bring it back for ever
+        }
         if (!tx) vox_arm = vox_tx = 0;      // refused: VOX waits for quiet before it tries again
     } else if (tx && tt && !tot_warned && secs(&t_tx) + 10 >= tt) {
         tot_warned = 1;                     // 10 s before the timeout cuts you off
@@ -2647,7 +2672,7 @@ void main(void)
         if (alert) menu = 0xFF;             // a weather alert takes the screen from the menu (dirty: peek_at)
         if (menu == 0xFF) {
             if (dirty) {
-                if (fast) slot_drawn(cfg.act); else draw_main();
+                if (fast && !blocked) slot_drawn(cfg.act); else draw_main();
                 dirty = fast = 0;
                 if (remote_req & REQ_END) { remote_req &= ~REQ_END; remote_end(); }   // the redraw REMOTE asked for is done
                 if (scanning) stamp(&t_scan);   // a scan's dwell starts once the new channel is on screen
@@ -2655,7 +2680,7 @@ void main(void)
             // The meter: a new reading 3 times a second, calm enough to read on a fluttering signal; at once
             // when the squelch opens or closes, or with a new channel's first settled reading (draw_main
             // leaves m_open 0xFF). The mic level and TX clock 10 times a second.
-            else if (!alert && !m_wait && (since(&t_meter) >= (tx ? 20 : 66) || !tx && open != m_open)) { stamp(&t_meter); draw_meter(); }
+            else if (!alert && !blocked && !m_wait && (since(&t_meter) >= (tx ? 20 : 66) || !tx && open != m_open)) { stamp(&t_meter); draw_meter(); }
         }
 
         if (remote_req & REQ_REDRAW) {
@@ -2673,7 +2698,7 @@ void main(void)
         if (secs(&t_batt) >= 10) {
             stamp(&t_batt);
             up10++;                         // last heard's and CALL ID's clock, counted while transmitting too
-            if (menu == 0xFF && !alert && !dirty) { slot_ago(0); slot_ago(1); }   // the slots' ages move on
+            if (menu == 0xFF && !alert && !blocked && !dirty) { slot_ago(0); slot_ago(1); }   // the slots' ages move on
             if (!tx) {                      // a 2S pack: warn once at 6.8 V, TX refused under 6.5 V
                 int16_t mv = batt_cal();
                 if (mv < 6800 && !low_batt) { low_batt = 1; note = low_s; bk_chime(snd_batt); dirty = 1; }

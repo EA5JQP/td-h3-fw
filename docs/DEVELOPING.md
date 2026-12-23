@@ -366,6 +366,11 @@ Letting go sends stock's 250 ms tail. LOW and HIGH are the factory table's first
 a third at 0x1F70, which was blank (FF) on the one radio seen: stock then drives the bias flat out, this firmware
 never reads it.
 
+The TD-H3's standard power table is never put on a TD-H8: its firmware leaves out CAL-STOCK, `tdh3 calibration reset`
+refuses it, and TX BLOCKED there doesn't name that command. `tdh3 update` and a flasher's own update refuse a TD-H8 too
+(known by REMOTE or by the image it carries; a `tdh3` built from source needs a TD-H3 to answer), as the releases are all for the TD-H3. When the flasher can read the radio
+before it flashes, it also refuses the other radio's firmware.
+
 `hw.h` and `boards/td-h8.h` say what differs. `boards/td-h8-io.c` has the pins' work, `rf_at1846s.c` the RF chip,
 and `bk_at1846s.c` gives it the `bk_*` calls the shared code makes. The TD-H3 images must stay byte-identical when
 only the TD-H8 changes: compare them with `VER` fixed.

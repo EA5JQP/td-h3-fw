@@ -39,7 +39,7 @@ CALLOUTS = {
 
 # Framed the same way, with no numbers: the page's own words say what to look at.
 PLAIN = ['memory', 'menuedit', 'menudigit', 'saveask', 'replace', 'deletelist', 'deleteask', 'chgroups', 'glink',
-         'chname', 'weather', 'lastheard', 'flashlight', 'remote', 'version', 'notallowed', 'repeater', 'dtmfask',
+         'chname', 'weather', 'lastheard', 'flashlight', 'remote', 'version', 'notallowed', 'txblocked', 'repeater', 'dtmfask',
          'ptthold', 'vox', 'fmauto', 'callid']
 THEMES = 9          # MENU, THEME: the nine in rows of three make themes.png
 DIGITS = 3          # MENU, DIGITS: ARCADE, LCD and CLASSIC side by side make digits.png
@@ -205,8 +205,10 @@ def capture():
     cpu.run(9_000_000)
     save(cpu, 'alert')
 
-    def full():                            # the transmit build, for what only it shows
-        cpu = t.boot(t.FW, ee=bytearray(ee))
+    def full(cal=True):                    # the transmit build, for what only it shows
+        mem = bytearray(ee)
+        if not cal: mem[0x1FF0] = 0xFF
+        cpu = t.boot(t.FW, ee=mem)
         cpu.adc = 3985
         cpu.run(400_000)
         return cpu
@@ -304,6 +306,12 @@ def capture():
     cpu.key = 'PTT'
     cpu.run(2_000_000)
     save(cpu, 'notallowed', t.FW)
+    cpu.key = None
+
+    cpu = full(cal=False)                  # PTT on a radio whose factory TX calibration is gone
+    cpu.key = 'PTT'
+    cpu.run(2_000_000)
+    save(cpu, 'txblocked', t.FW)
     cpu.key = None
 
     cpu = full()                           # SHIFT AUTO on a repeater output

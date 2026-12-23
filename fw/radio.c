@@ -324,8 +324,9 @@ uint8_t radio_tx(uint8_t on) __reentrant
     if (on) return 0;
 #else
     if (on) {
-        uint8_t d = cal_ok ? tx_duty(ch.tx) : 0xFF;
-        if (ch.mode || !tx_allowed(ch.tx) || d == 0xFF) return 0;   // FM only: never AM or USB
+        uint8_t d;
+        if (ch.mode || !tx_allowed(ch.tx)) return 0;   // FM only: never AM or USB
+        if (!cal_ok || (d = tx_duty(ch.tx)) == 0xFF) return TX_NOCAL;   // every band in TX BANDS is in tx_duty's
         AMP_ON = 0;
         bk_af(0);
         paths_off();
