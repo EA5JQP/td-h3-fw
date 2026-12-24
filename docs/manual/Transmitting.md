@@ -74,7 +74,8 @@ screen; the next press of PTT brings it back. (With VOX, a voice shows a short *
 bottom line instead.)
 
 On a **TD-H8** the screen only says that transmit is off: this table is the TD-H3's, too strong for it, and
-`tdh3 calibration reset` refuses it.
+`tdh3 calibration reset` refuses it. With a backup of that same TD-H8 from before, put its own table back: open PC LINK
+as below and run `tdh3 calibration restore FILE.bin`.
 
 If you have no backup of the table, load TIDRADIO's standard one:
 

@@ -482,6 +482,31 @@ def test_no_cal_stock():                    # the TD-H3's power table never goes
     assert bytes(c.ee.mem) == was and not c.uart_out, bytes(c.uart_out)
 
 
+def test_cal_own():                         # tdh3 calibration restore: a whole good table goes in, nothing else does
+    good = bytes([30] * 14 + [0, 0] + [115] * 14 + [0, 0] + [0xFF] * 16 + [0x85, 0x58])
+    ee = eeprom(); ee[0x1FF0] = 0xFF
+    c = boot(ee, fw=FW_TX)
+    press(c, 'MENU'); press(c, '4'); press(c, '8'); press(c, 'MENU')
+    c.run(3_000_000)
+    for m in (b'PVOJH\x1c\x14', b'\x02', b'\x06'): c.uart_in += m; c.run(2_000_000)
+    def send(t, dsum=0, cut=None):
+        del c.uart_out[:]
+        c.uart_in += (b'CAL-OWN' + t + bytes([sum(t) + dsum & 255]))[:cut]
+        c.run(6_000_000)
+        return bytes(c.uart_out)
+    def but(a, v): t = bytearray(good); t[a] = v; return bytes(t)
+    was = bytes(c.ee.mem)
+    for name, a in {'a bad sum': (good, 1), 'cut short': (good, 0, 40), 'no marker': (but(48, 0xFF),), 'LOW blank': (but(13, 0xFF),),
+                    'LOW too low': (but(0, 9),), 'HIGH too high': (but(29, 200),), 'LOW as high as HIGH': (but(8, 115),)}.items():
+        assert send(*a) == b'' and bytes(c.ee.mem) == was, name
+    assert send(good) == b'\x06'
+    want = bytearray(was); want[0x1F50:0x1F80] = good[:48]; want[0x1FF0:0x1FF2] = good[48:]
+    assert bytes(c.ee.mem) == bytes(want), 'not exactly the table and its marker'
+    del c.uart_out[:]                       # and an ordinary write there is refused as ever
+    b = bytes([99] * 32); c.uart_in += b'W\x1f\x60\x20' + b + bytes([sum(b) & 255]); c.run(6_000_000)
+    assert bytes(c.ee.mem) == bytes(want), 'W wrote the calibration'
+
+
 CAL = bytes(range(20, 68))                  # each byte of the power table its own number
 
 

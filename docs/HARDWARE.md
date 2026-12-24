@@ -190,9 +190,9 @@ TIDRADIO's own map (as nicsure tabulated it in `H3.xlsx`), confirmed by stock re
 | 0x1C00 | power-on messages |
 | 0x1E00-0x1E07 | **ours**: CALL ID's callsign, up to 8 characters, NUL after the last (as a channel name); a NUL or FF first byte (a new radio's) is OFF. In the gap 0x1C30-0x1F1F: stock's EEPROM reads at boot and in the menu (logged in the emulator) never touch it and its code has no address there, CHIRP's TD-H3 map defines nothing there (it writes back the bytes it read), and a radio's backup holds FF there |
 | 0x1F20 / 0x1F30 | mic gain / Bluetooth |
-| **0x1F50-0x1F7F** | **factory TX power calibration — never written, except by CAL-STOCK (below)** |
+| **0x1F50-0x1F7F** | **factory TX power calibration — never written, except by CAL-STOCK, on the TD-H8 CAL-OWN (below)** |
 | 0x1FC0-0x1FEF | this firmware's settings (`cfg` in `main.c`, magic 0xAD; `group` is a mask of scan groups): small settings share bytes 0x1FC2-0x1FC9 (`tools/budget.py` counts the free bytes and bits); 0xAB and 0xAC blocks are moved over on boot (0xAC: POWER 0 low, 1 high, 2 ULP becomes 1, 3, 0), an out-of-range value gets its default, an older or bad magic loads defaults |
-| **0x1FF0** | **stock's "initialized" magic 0x85 (stock writes 85 58) — never written, except by CAL-STOCK** |
+| **0x1FF0** | **stock's "initialized" magic 0x85 (stock writes 85 58) — never written, except by CAL-STOCK, on the TD-H8 CAL-OWN** |
 
 **The TD-H8's map differs** (`fw/boards/td-h8.h`; from stock H8 V3.2's own reads in the emulator, and CHIRP `tdh8.py`).
 Channel records, the TX power table and the 0x85 magic are where the TD-H3 has them, and CHIRP has the FM presets there too. Not these:
@@ -215,3 +215,5 @@ the TD-H8, `5C` on the TD-H3. Keep it so: a TD-H3 image restored to a TD-H8 woul
 
 `CAL-STOCK` → `06` (ours, `tdh3 calibration reset`): the radio writes stock's default calibration, the 48 bytes at 0x1F50 and then 85 58 at 0x1FF0, from its own code (`ee_cal_stock`, `fw/eeprom.c`), and restarts at the next `E`. It takes no address and no data; every `W` to those bytes is still skipped. Stock firmware doesn't answer it and writes nothing (tried in the emulator). Stock doesn't fill a lost table in again by itself either, unless its whole memory is blank.
 Not on the TD-H8, whose firmware has no CAL-STOCK: the one seen holds a table of its own, with less power (2 m LOW 31-36 where the TD-H3 has 45-50, 70 cm LOW 26-28 for 40).
+
+`CAL-OWN` + 50 bytes + sum8 → `06` (ours, TD-H8 only, `tdh3 calibration restore`): the 48 bytes for 0x1F50 and the 2 for 0x1FF0, from a backup of that radio. The radio writes them only by cable, and only if the sum is right, the marker is 85 and each of the 14 segments has 10 ≤ LOW < HIGH ≤ 199 (`ee_cal_own`); otherwise it says nothing. It restarts at the next `E`.

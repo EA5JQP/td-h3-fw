@@ -3,7 +3,7 @@
 //
 // Nothing here writes the calibration: PC LINK refuses every write to it. CAL-STOCK asks the radio
 // to put back the table it carries itself (fw/eeprom.c, ee_cal_stock), so no value goes down the
-// cable and there is none to get wrong.
+// cable and there is none to get wrong. The TD-H8 has no such table: calown.go.
 package main
 
 import (
@@ -68,12 +68,14 @@ func calBytes(mem []byte) []byte {
 
 // loadStockCal asks for CAL-STOCK in its own clone session and reads the memory back. took: the radio
 // said yes; firmware that doesn't know the message never does.
-func loadStockCal(p port) (got []byte, took bool, err error) {
+func loadStockCal(p port) (got []byte, took bool, err error) { return loadCal(p, []byte("CAL-STOCK")) }
+
+func loadCal(p port, msg []byte) (got []byte, took bool, err error) {
 	if _, err := handshake(p); err != nil {
 		return nil, false, err
 	}
 	defer p.Write([]byte("E")) // td-h3-fw restarts with it
-	p.Write([]byte("CAL-STOCK"))
+	p.Write(msg)
 	took = bytes.Equal(readN(p, 1, time.Second), []byte{6})
 	mem := make([]byte, 0x2000)
 	for _, a := range []int{0x1F40, 0x1F60, 0x1FE0} {
@@ -121,7 +123,7 @@ func runCalReset(portName string, replace, ask bool) error {
 	}
 	okLine("backup saved: " + path)
 	if onH8(p) { // its firmware refuses CAL-STOCK too
-		return errors.New("the radio is a TD-H8 and this table is the TD-H3's, with more power than a TD-H8's own: nothing was written")
+		return errors.New("the radio is a TD-H8 and this table is the TD-H3's, with more power than a TD-H8's own: nothing was written; tdh3 calibration restore puts back a TD-H8's own from a backup")
 	}
 	switch k, why := checkCal(mem); {
 	case k == calStandard:
@@ -169,6 +171,6 @@ func calCmd(port *string) *cobra.Command {
 	}
 	stock.Flags().BoolVarP(&yes, "yes", "y", false, "don't wait for Enter")
 	stock.Flags().BoolVar(&replace, "replace", false, "also over a calibration that may be the radio's own")
-	cal.AddCommand(stock)
+	cal.AddCommand(stock, calRestoreCmd(port))
 	return cal
 }

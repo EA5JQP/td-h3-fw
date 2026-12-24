@@ -83,6 +83,7 @@ read the radio), but make one before you change a lot at once.
 | `tdh3 settings restore FILE.bin` | Restores the settings from a backup (or puts them onto another radio). The channels and calibration on the radio stay. | PC LINK |
 | `tdh3 reset` | Resets every setting to its default. The channels stay; `--channels` empties them too. | PC LINK |
 | `tdh3 calibration reset` | Loads TIDRADIO's standard transmit power calibration, for a radio that says [TX BLOCKED](Transmitting#tx-blocked). A calibration that may be the radio's own is left alone; `--replace` loads the standard one over it. Check the power on a power meter afterwards. | PC LINK |
+| `tdh3 calibration restore FILE.bin` | **TD-H8 only.** Puts the radio's own transmit power calibration back from a backup of that same radio. A calibration that works is left alone; `--replace` writes over it. | PC LINK |
 
 ### Making a backup
 
@@ -183,9 +184,11 @@ tuned to; the radio restarts by itself with them. Each shows what it will do and
 **Enter**, and reads back what it wrote to check it. Neither restores the CALL ID or the DTMF
 codes: only `tdh3 restore` does.
 
-What a backup never restores is **the calibration**. Each radio's factory calibration is its own,
-so `tdh3` never writes it, not even from that radio's own backup. The one exception is
+What a backup never restores by itself is **the calibration**. Each radio's factory calibration is its own,
+so on a TD-H3 `tdh3` never writes it, not even from that radio's own backup. The one exception is
 `tdh3 calibration reset`, which has the radio put TIDRADIO's standard table back when its own is lost.
+On a TD-H8 there is no standard table to load: `tdh3 calibration restore` puts back the radio's own, from a
+backup of that same radio.
 
 More: [Saving and restoring your settings](Updating#saving-and-restoring-your-settings),
 [Resetting every setting to its default](Updating#resetting-every-setting-to-its-default),

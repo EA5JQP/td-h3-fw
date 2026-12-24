@@ -4,6 +4,7 @@
 //   PVOJH\x5C\x14 -> 06    02 -> 8-byte ident    06 -> 06
 //   R AH AL 20 -> W AH AL 20 [32] sum      W AH AL 20 [32] sum -> 06      E -> 06
 //   CAL-STOCK -> 06, ours: stock's default TX calibration written (tdh3 calibration reset)
+//   CAL-OWN [50] sum -> 06, ours, the TD-H8's instead: a backup's TX calibration written (tdh3 calibration restore)
 // Runs as a blocking loop: the UART has a one-byte buffer, so polling it from the
 // UI loop would drop bytes. Open until V/M, or 10 minutes with nothing from the computer; the
 // backlight goes out after LIGHT's time, as on the home screen. With Bluetooth on, the same
@@ -15,6 +16,8 @@ static const __code uint8_t ident[8] = {'P', '3', '1', '1', '8', '3', 0xFF, 0xFF
 
 #ifndef BOARD_TD_H8                         // the table is the TD-H3's: more power than a TD-H8's own
 static const __code uint8_t cal_s[8] = {'A', 'L', '-', 'S', 'T', 'O', 'C', 'K'};   // after its C
+#else
+static const __code uint8_t cal_s[6] = {'A', 'L', '-', 'O', 'W', 'N'};
 #endif
 
 static uint8_t link, bt;                    // port that last spoke; Bluetooth enabled
@@ -66,6 +69,22 @@ static void block(uint8_t cmd) __reentrant
     put(0x06);
 }
 
+#ifdef BOARD_TD_H8
+static void cal_own(void)                   // after CAL-OWN's C. By cable only
+{
+    uint8_t i, sum = 0;
+    int16_t c;
+    for (i = 0; i < 6; i++) if (get() != cal_s[i]) return;
+    for (i = 0; i < 50; i++) {
+        if ((c = get()) < 0) return;
+        blk[i] = c; sum += c;
+    }
+    if (get() != sum || link != PORT_USB || !ee_cal_own(blk)) return;
+    cfg_hit = 1;                            // E restarts the radio with it
+    put(0x06);
+}
+#endif
+
 void clone_session(uint8_t bt_on) __reentrant
 {
     uint8_t h = 0, i;
@@ -100,6 +119,8 @@ void clone_session(uint8_t bt_on) __reentrant
             for (i = 0; i < 8 && get() == cal_s[i]; i++) ;
             if (i == 8 && ee_cal_stock(blk)) { cfg_hit = 1; put(0x06); }   // E restarts the radio with it
         }
+#else
+        else if (c == 'C') cal_own();
 #endif
     }
     while (key_scan() == K_EXIT) WDT_KICK();   // let go of V/M before the UI sees it

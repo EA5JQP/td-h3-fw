@@ -369,7 +369,8 @@ a third at 0x1F70, which was blank (FF) on the one radio seen: stock then drives
 never reads it.
 
 The TD-H3's standard power table is never put on a TD-H8: its firmware leaves out CAL-STOCK, `tdh3 calibration reset`
-refuses it, and TX BLOCKED there doesn't name that command. `tdh3 update` and a flasher's own update refuse a TD-H8 too
+refuses it, and TX BLOCKED there doesn't name that command. A TD-H8 gets its own back from its backup instead, with
+`tdh3 calibration restore` (CAL-OWN, HARDWARE.md). `tdh3 update` and a flasher's own update refuse a TD-H8 too
 (known by REMOTE or by the image it carries; a `tdh3` built from source needs a TD-H3 to answer), as the releases are all for the TD-H3. When the flasher can read the radio
 before it flashes, it also refuses the other radio's firmware.
 

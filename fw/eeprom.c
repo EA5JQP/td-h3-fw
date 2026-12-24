@@ -90,11 +90,7 @@ uint8_t ee_read(uint16_t a, __xdata uint8_t *buf, uint8_t n)
 }
 
 
-#ifdef BOARD_TD_H8
-#define cal_open 0                          // nothing writes the calibration
-#else
-static __bit cal_open;                      // set only inside ee_cal_stock
-#endif
+static __bit cal_open;                      // set only inside ee_cal_stock, on the TD-H8 ee_cal_own
 
 uint8_t ee_write(uint16_t a, const __xdata uint8_t *buf, uint8_t n)
 {
@@ -135,6 +131,20 @@ uint8_t ee_cal_stock(__xdata uint8_t *b) __reentrant
         0x85, 0x58};                                                                                      // 0x1FF0
     uint8_t ok;
     for (ok = 0; ok < 50; ok++) b[ok] = cal[ok];
+    cal_open = 1;
+    ok = ee_write(0x1F50, b, 48) && ee_write(0x1FF0, b + 48, 2);
+    cal_open = 0;
+    return ok;
+}
+#else
+// The TD-H8's one way in, for `tdh3 calibration restore`: b is a whole table from a backup, 0x1F50's 48 bytes and
+// 0x1FF0's 2. Nothing is written unless all of it would do for transmitting: the marker, and in each segment
+// a LOW and a HIGH that tx_duty takes, LOW the smaller. The marker goes last, as above.
+uint8_t ee_cal_own(const __xdata uint8_t *b) __reentrant
+{
+    uint8_t ok;
+    if (b[48] != 0x85) return 0;
+    for (ok = 0; ok < 14; ok++) if (b[ok] < 10 || b[ok + 16] > 199 || b[ok] >= b[ok + 16]) return 0;
     cal_open = 1;
     ok = ee_write(0x1F50, b, 48) && ee_write(0x1FF0, b + 48, 2);
     cal_open = 0;

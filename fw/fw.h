@@ -108,6 +108,7 @@ void remote_loader(void);                   // restart into the vendor loader (f
 uint8_t ee_read(uint16_t addr, __xdata uint8_t *buf, uint8_t n);   // 1 = ok
 uint8_t ee_write(uint16_t addr, const __xdata uint8_t *buf, uint8_t n);
 uint8_t ee_cal_stock(__xdata uint8_t *b) __reentrant;   // stock's default TX calibration into 0x1F50 and 0x1FF0; b: 50 bytes of scratch
+uint8_t ee_cal_own(const __xdata uint8_t *b) __reentrant;   // the TD-H8's instead: b's 50 bytes there, if they are a calibration
 
 // bk4819.c. On the TD-H8, bk_at1846s.c has the same calls, less these two: its registers are others.
 #ifdef RF_BK4819

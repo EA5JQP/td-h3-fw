@@ -69,7 +69,7 @@ func keepCalibration(portName string, st radioState, ask bool, w *waiting) (read
 	case k == calBroken && isH8(ident):
 		warnLine("that is NOT the factory calibration:")
 		say("     " + why)
-		say("     tdh3 has none to put back on a TD-H8")
+		say("     An older backup of this radio? After the flash: tdh3 calibration restore FILE")
 	case k == calOther && isH8(ident): // the one TD-H8 seen had its own, not the TD-H3's table
 		okLine("calibration in it: the radio's own")
 		return true, nil
