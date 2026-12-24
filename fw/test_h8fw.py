@@ -48,9 +48,10 @@ class TxBoard(H8):
             assert self.amp is None or self.icount - self.amp < 200_000, 'the speaker is on while transmitting'
         self.duty()
     def duty(self):
-        d = self.xram[0xF142]
-        self.peak = max(self.peak, d)
         p = self.levels()
+        d = p['APC']
+        self.peak = max(self.peak, d)
+        assert not (self.xram[0xF002] == 5 and self.xram[0xF051] == 5), "the PA's bias and the lamp have PWM1 together"
         assert not d or not (p['UTX_P'] and p['VTX_P']), 'the PA is biased (%d) with no TX path at PC %04X' % (d, self.pc)
         return d
 
@@ -398,6 +399,25 @@ def test_brightness_dim():                  # PWM3 on P4.3: BRIGHTNESS as picked
     c.run(11 * 800_000); assert duty() == 32, ('not dim', duty())
     c.run(10 * 800_000); assert duty() == 0, ('not dark', duty())
     press(c, 'UP'); c.run(400_000); assert duty() == 45, ('a key did not light it', duty())
+
+
+def test_lamp_levels():                     # held from off moonlight, then low, medium, high; the PA has PWM1 while it transmits
+    c = boot(fw=FW_TX)
+    lamp = lambda: c.levels()['LAMP']
+    c.key = 'FLASH'; c.run(800_000); assert lamp() == 1, lamp()
+    c.key = None; c.run(400_000); assert lamp() == 1, lamp()
+    for want, sending in ((1, 0), (15, 0), (60, 1), (1, 1)):
+        for _ in range(8):                  # hold it till the level is there
+            if lamp() == want: break
+            c.key = 'FLASH'; c.run(520_000); c.key = None; c.run(400_000)
+        assert lamp() == want, (want, lamp())
+        c.run(2_000_000)
+        assert lamp() == want and not c.levels()['APC'], c.levels()
+        c.key = 'PTT'; c.run(1_600_000)
+        assert c.rf.tx_on and c.xram[0xF051] == 0 and lamp() == sending, (want, c.levels())
+        assert c.levels()['APC'] == c.xram[0xF142] and c.xram[0xF142] in (40, 69, 120), c.levels()
+        c.key = None; c.run(1_600_000)
+        assert not c.rf.tx_on and lamp() == want and not c.levels()['APC'], (want, c.levels())
 
 
 def test_ptt_and_lamp():

@@ -235,7 +235,9 @@ class H8(MCU):
         p = {n: self.sfr[a] >> b & 1 for n, (a, b) in {
             'TXLED': (0x90, 0), 'RXLED': (0x90, 2), 'UTX_P': (0xB0, 5), 'VTX_P': (0xB0, 6), 'URX_P': (0xC0, 1),
             'VRX_P': (0xC0, 2), 'BEEP': (0xC0, 6), 'BT_ON': (0xC0, 7), 'LAMP': (0xD8, 1), 'AMP': (0xD8, 3)}.items()}
-        p['APC'] = self.xram[0xF142]        # PWM1's duty, as on the TD-H3
+        # PWM1's duty, on whichever pin has it: the PA's bias on P0.2, or the flashlight, which is then 0-200
+        p['APC'] = self.xram[0xF142] if self.xram[0xF002] == 5 else 0
+        if self.xram[0xF051] == 5: p['LAMP'] = self.xram[0xF142]
         return p
 
 

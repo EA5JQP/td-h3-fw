@@ -1,6 +1,8 @@
 // TD-H8: what sys.c, keys.c and fm.c do with the TD-H3's own pins.
 #include "fw.h"
 
+static __xdata uint8_t lamp, keyed;        // the flashlight's duty; the PA's, 0: no bias
+
 void ports_init(void)
 {
     // Latches first, so no pin glitches as it becomes an output: RF paths off (active low), amplifier,
@@ -13,20 +15,38 @@ void ports_init(void)
     PWMCON = 0; PWMOE |= 8; PWM23PSC = 1; PWMLOADEN |= 8; PWMPINV &= ~8;
     PWM3DIV = 0; PWMCNTM |= 8; PWMP3H = 0; PWMP3L = 200; PWMD3H = 0; PWMD3L = 0; PWMCNTE |= 8;
     P43CFG = 5;
-#ifndef NO_TX                               // PWM1 -> P0.2, the PA's bias, as stock sets it: period 200, 0 now
+    // PWM1: the PA's bias on P0.2 while it transmits, as stock sets it, else the flashlight on P5.1. Period 200, 0 now.
     PWMOE |= 2; PWM01PSC = 5; PWMLOADEN |= 2; PWMPINV &= ~2;
     PWM1DIV = 0; PWMCNTM |= 2; PWMP1H = 0; PWMP1L = 200; PWMD1H = 0; PWMD1L = 0; PWMCNTE |= 2;
-    P02CFG = 5;
-#endif
+    lamp = keyed = 0;
 }
 
 void backlight(uint8_t duty) __reentrant { PWMCNTE &= ~8; PWMD3L = duty; PWMCNTE |= 8; }
-void torch_pwm(uint8_t duty) __reentrant { LAMP = duty != 0; }      // on or off: its pin has only PWM1, which is the PA's bias
+static void pwm1(uint8_t duty) __reentrant { PWMCNTE &= ~2; PWMD1L = duty; PWMCNTE |= 2; }
+// P5.1 has no other PWM output (datasheet 3.4), so the lamp dims only while the PA doesn't need PWM1. Meanwhile
+// medium and high are full, low and moonlight dark.
+static void lamp_out(void)
+{
+    if (keyed || !lamp || lamp == 200) { P51CFG = 0; LAMP = lamp > (keyed ? 50 : 0); }
+    else { pwm1(lamp); P51CFG = 5; }
+}
+void torch_pwm(uint8_t duty) __reentrant { lamp = duty; lamp_out(); }
 void key_light(uint8_t duty) __reentrant { (void)duty; }
 #ifdef NO_TX
 void apc(uint8_t duty) __reentrant { (void)duty; }                  // P0.2 stays low
 #else
-void apc(uint8_t duty) __reentrant { PWMCNTE &= ~2; PWMD1L = duty; PWMCNTE |= 2; }
+// P0.2 is a plain output at 0 but while the PA has its bias: the lamp's duty never gets there.
+void apc(uint8_t duty) __reentrant
+{
+    if (!duty && !keyed) return;            // the battery saver's: the lamp goes on undisturbed
+    P02CFG = 0;
+    keyed = duty;
+    pwm1(0); lamp_out();
+    if (!duty) return;
+    pwm1(duty);
+    delay_ms(1);                            // many periods: the new duty is out before the pin has it
+    P02CFG = 5;
+}
 #endif
 void voice(uint8_t n) __reentrant { (void)n; }                      // ponytail: not looked at yet
 

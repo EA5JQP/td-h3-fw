@@ -5,6 +5,7 @@
 
 #define P02CFG XREG(0xF002)
 #define P43CFG XREG(0xF043)
+#define P51CFG XREG(0xF051)
 #define PWM3DIV XREG(0xF12D)
 #define PWMP3L XREG(0xF136)
 #define PWMP3H XREG(0xF137)
