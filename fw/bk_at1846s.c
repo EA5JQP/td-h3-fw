@@ -41,7 +41,7 @@ uint8_t bk_sql_open(void) { return rf_sql_open(); }
 uint8_t bk_sql_near(void) { return rf_sql_near(); }
 uint8_t bk_tone_heard(uint16_t t) __reentrant { return t && t == tone && rf_tone_heard(); }
 // The chip's level reads 1-10 dB high, 5 on average: a TD-H8 against a tinySA on 145.5 MHz, -76 to -36 dBm.
-// With no signal it stays at about -118. ponytail: 70 cm and weaker signals not measured; METER CAL trims a radio.
+// With no signal it stays at about -118. ponytail: 70 cm checked for steps only, not for dBm; METER CAL trims a radio.
 #define DBM_HIGH 5
 int16_t bk_dbm(void) { return rf_dbm() - DBM_HIGH; }
 // ponytail: 10 ms for the level to settle, not measured; n, the BK4819's reads to wait, means nothing here

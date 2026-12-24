@@ -351,7 +351,7 @@ init values. Crop the rendered page to read a region by eye.
 ## TD-H8
 
 The same MCU with other pins, an AT1846S for the BK4819 and a 160 x 128 screen. It receives on a real TD-H8, on both
-slots (2026-12-22). It transmits too, on slot A (2026-12-22; power and audio not measured).
+slots, and transmits (2026-12-22); the power it puts out is measured below, the voice's deviation is not.
 `tools/emu_h8.py` checks its key-up against what stock writes there.
 
 - `make -C fw h8`: `build/td-h8-rxtest.bin`, a small receive test over USB-C (keys at the top of
@@ -367,6 +367,18 @@ TX path on, waits 80 ms, writes stock's registers in stock's order, waits stock'
 Letting go sends stock's 250 ms tail. LOW and HIGH are the factory table's first two rows, as on the TD-H3. Stock H8 has
 a third at 0x1F70, which was blank (FF) on the one radio seen: stock then drives the bias flat out, this firmware
 never reads it.
+
+Power out, one TD-H8 on its own table through 60 dB of attenuators into a tinySA (2026-12-24; good to 1-2 dB, the
+attenuators' own error not included):
+
+| | ULP | LOW | MID | HIGH |
+|---|---|---|---|---|
+| 145.5 MHz | 4 mW | 1.8 W | 3.2 W | 6.3 W |
+| 435 MHz | 0.1 W | 0.1 W | 3.6 W | 8-9 W |
+
+LOW on 70 cm came out no stronger than ULP: that radio's factory table has 26 there (0x1F58), and its PA only
+starts at a bias of 27-28, then stays near 2 W from 33 to 41. With 32 written there LOW is 1.8 W. The firmware uses the table as it
+is, so another radio may do the same; `tdh3 calibration restore` can write a corrected one.
 
 The TD-H3's standard power table is never put on a TD-H8: its firmware leaves out CAL-STOCK, `tdh3 calibration reset`
 refuses it, and TX BLOCKED there doesn't name that command. A TD-H8 gets its own back from its backup instead, with
@@ -402,18 +414,37 @@ What stock H8 does, and this firmware with it (found in the emulator, then heard
   channel's (134.4 Hz on DCS). REVERSE puts 180 degrees in REG_4E bits 15:14 first. Heard: REG_3A bit 3 looks for
   REG_4D's tone and REG_1C bit 8 has it, for channels with no RX tone, as on the TD-H3. The TX and flag bits are in the
   AT1846S programming guide 1.4, the order and the 55 Hz thresholds (REG_5B = 1213) in the RDA1846S register table.
+  Sent, received with a PlutoSDR on 433.5 MHz with an 88.5 Hz tone (2026-12-24): REVERSE turned the tone 180 degrees in 4 overs
+  of 4, ON replaced it in 3 of 3, each for the last 0.26 s. How other radios take REVERSE is not tested.
 - **The flashlight** is on P5.1, whose only PWM output is PWM1, the PA's bias on P0.2. So it dims with PWM1 while the
   radio isn't transmitting, with P0.2 a plain output at 0, and gives it back at the key-up: until PTT is let go, medium
   and high are full, low and moonlight dark. Stock only switches the lamp.
 - **The meter** takes 5 dB off REG_1B's level (`DBM_HIGH`), which a tinySA showed to read that much high on 2 m from -76 to
   -36 dBm; above that it stops rising. It never reads under about -118, so with no signal and no antenna it shows S4.
+  On 433.5 MHz it followed a PlutoSDR's steps from about -50 to -95 dBm, mostly within 3 dB, at worst about 5 (2026-12-24, over the air, so
+  the path moved too). Whether the dBm themselves are right on 70 cm is not measured.
+- **Low battery**: the warning under 6.8 V and the refusal to transmit under 6.5 V were both seen on a TD-H8 (2026-12-24),
+  with the reading lowered by BATT CAL and a test build. The voltage has not been compared with a multimeter.
 - **Sounds**: `chime.h` plays `tones.c`'s tunes on both radios. Here they go to the MCU's tone pin, P4.6, as one square
   wave from Timer1 (`tone_out`): every 5 ms the louder of the two voices, its level as the pulse's width. Stock only beeps.
 - **FM radio** is a BK1080 on P2.2/P2.3, its supply switched by the AT1846S (REG_1F, 5EAA on, 5AA9 off). It is tuned by
   REG_02 and 03. The MCU can read it, so seek uses its own RSSI, with the speaker off, on every 0.1 MHz from 87.5 to 108.
 
 Nothing under 137 MHz (`RX_MIN`) is tuned: the AT1846S has no AM, so the air band is no use. Channels stored there
-are stepped over. The upper end is still the TD-H3's, wider than the chip's bands.
+are stepped over. The upper end is still the TD-H3's, wider than the chip's bands: 134-174, 200-260 and 400-520 MHz
+(AT1846S datasheet 0.3).
+
+What the AT1846S has and this firmware doesn't use (programming guide 1.4, RDA1846S register table; none tried on a radio):
+
+- **Hearing a reverse burst**: REG_3A bit 4 looks for the RX tone's phase turn set in REG_4E bits 15:14, REG_1C bit 5 has it. Only
+  the 55 Hz tail is listened for.
+- **Special frequencies**: the register table wants another REG_05 than 8763 with a 13 or 26 MHz clock on 136.5, 409.5 and
+  455 MHz (86D3 or 8543), and 8643 on 445 with 26 MHz. All are outside the TX bands. Stock's image has no such write.
+- **Flat audio**: REG_58 bit 7 takes out pre- and de-emphasis, bits 6 and 5 the voice filters. Of use for data.
+- **Deep sleep**: REG_30 bit 2 at 0, 60 uA, 10 ms to wake. BATT SAVE only turns the receiver off, as stock does.
+- **Noise level**: REG_1B's low byte. The chip's squelch uses noise itself; it is not shown.
+- **PLL lock flag**: REG_0D bit 15. With REG_24 bit 15 at 0 the chip should cut the carrier itself when it isn't locked.
+- **RF drive**: REG_0A bits 14:11, about 20 dB. The power levels only use the PA's bias.
 
 Keys that differ from the TD-H3's: A/B has its own key; holding `#` locks and unlocks, as stock does (a short press
 says so), and long `*` does nothing; `BL` turns Bluetooth on and off, as the menu does. `tdh3 remote` sends
@@ -432,7 +463,7 @@ A mirrored redraw takes about a second there, so `tdh3` waits longer for it.
 firmware only: they refuse a radio whose status line says TD-H8, but a radio with REMOTE off can't say so.
 
 To flash a TD-H8, switch it on holding the **flashlight key**, not PTT (nicsure's TDH3Flash gives the
-same key). Armed over REMOTE (`B`) it is that key too that restarts into the loader, and PTT does nothing meanwhile. PTT is on the line the radio receives on over USB-C (P1.1): with PTT held, `tdh3` stops with
+same key). Armed over REMOTE (`B`) it is that key too that restarts into the loader (flashed so on a radio, 2026-12-24), and PTT does nothing meanwhile. PTT is on the line the radio receives on over USB-C (P1.1): with PTT held, `tdh3` stops with
 "unexpected 0x00 during handshake".
 
 ## SDCC traps
