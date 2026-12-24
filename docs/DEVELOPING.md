@@ -360,8 +360,10 @@ slots (2026-12-22). It transmits too, on slot A (2026-12-22; power and audio not
   `make -C fw test-h8fw` tests both.
 
 Transmit works on 144-146 and 430-440 MHz only, IARU Region 1's ham bands (`txr`, radio.c); TX BANDS is hidden.
-SHIFT AUTO is Region 1's too: -0.6 MHz on 145.6-145.7875, -7.6 on 438.65-439.425. The key-up writes stock's registers in
-stock's order, waits its 100 ms, then puts the TX path on and last the PA's bias (stock has the bias on before the path).
+SHIFT AUTO is Region 1's too: -0.6 MHz on 145.6-145.7875, -7.6 on 438.65-439.425. The key-up puts the
+TX path on, waits 80 ms, writes stock's registers in stock's order, waits stock's 100 ms, and last gives the PA its bias
+(stock puts the path on after the carrier, and the bias before the path). With the path put on under the carrier, ULP on
+2 m began with a burst of about 2 W, some 40 ms long (9 key-ups of 25 caught it; path first, 0 of 17; 2026-12-24).
 Letting go sends stock's 250 ms tail. LOW and HIGH are the factory table's first two rows, as on the TD-H3. Stock H8 has
 a third at 0x1F70, which was blank (FF) on the one radio seen: stock then drives the bias flat out, this firmware
 never reads it.

@@ -330,10 +330,16 @@ uint8_t radio_tx(uint8_t on) __reentrant
         AMP_ON = 0;
         bk_af(0);
         paths_off();
+#ifdef BOARD_TD_H8                          // the path before the carrier: switched on under one, the TD-H8's PA puts out
+        if (ch.tx < MHZ(300)) TXV_N = 0; else TXU_N = 0;   // a burst (to about 2 W, some 40 ms) even with no bias.
+        delay_ms(80);                       // ponytail: 80 ms worked on one radio, less not tried
+#endif
         bk_freq(trim(ch.tx));
         bk_tone(ch.tx_tone);
         bk_tx_on();
+#ifndef BOARD_TD_H8
         if (ch.tx < MHZ(300)) TXV_N = 0; else TXU_N = 0;
+#endif
         delay_ms(10);
         apc(d);
         return 1;

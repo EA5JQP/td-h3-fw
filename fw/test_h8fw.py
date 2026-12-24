@@ -41,7 +41,7 @@ class TxBoard(H8):
         tx = on and 'TX' in on[0]
         if tx:
             f = self.rf.freq()
-            assert self.rf.tx_on, 'a TX path without the transmitter at PC %04X' % self.pc
+            assert self.rf.tx_on or not p['APC'], 'the PA is biased without the transmitter at PC %04X' % self.pc
             assert 14400000 <= f <= 14600000 and on == ['VTX_P'] or 43000000 <= f <= 44000000 and on == ['UTX_P'], (on, f)
             if not p['AMP']: self.amp = None
             elif self.amp is None: self.amp = self.icount
@@ -554,6 +554,22 @@ def test_tx_power():                        # LOW and HIGH are the factory bytes
         c = tx_boot((14550000, 14550000, NONE, NONE, fl))
         key_up(c)
         assert c.rf.tx_on and c.duty() == want, (hex(fl), c.duty())
+
+
+def test_tx_order():                        # the TX path, then the carrier 80 ms on, then the PA's bias: no burst at the key-up
+    for f, path in ((14550000, 'VTX_P'), (43350000, 'UTX_P')):
+        for fl in (0x00, 0x30):             # LOW, and ULP: no bias at all
+            c = tx_boot((f, f, NONE, NONE, fl))
+            c.key = 'PTT'
+            at = []
+            for up in (lambda: not c.levels()[path], lambda: c.rf.tx_on, lambda: c.levels()['APC']):
+                assert c.run(1_500_000, until=up) or fl and len(at) == 2, (f, hex(fl), at)
+                at.append(c.icount)
+                if len(at) == 1: assert not c.rf.tx_on and not c.levels()['APC'], 'the carrier or the bias came first'
+                if len(at) == 2: assert not c.levels()['APC'], 'biased before the carrier'
+            assert at[1] - at[0] > 40_000, ('the carrier too soon after the path', at)
+            c.key = None                    # and let go, the path is never left on without the carrier
+            assert c.run(4_000_000, until=lambda: c.levels()[path]) and awake(c) and not c.duty()
 
 
 def test_tx_refused():                      # outside 144-146 and 430-440, no calibration, a flat battery: never keys
