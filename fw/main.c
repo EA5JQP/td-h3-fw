@@ -553,22 +553,43 @@ __xdata char *tone_s(__xdata char *p, uint16_t t) __reentrant
 
 #ifdef RF_AT1846S
 // The chip measures no tone, it only knows the one it is set to: each is tried in turn while a station talks,
-// 50 CTCSS (15 s) and then 104 DCS (47 s), going on at its next over from where it left off. An inverted code
-// is always some normal code's word too, so those are not tried. Stock's Seek takes 0.57 and 0.51 s for each.
-#define TRY_CTC 60                          // 5 ms ticks a tone is given. ponytail: chosen, not measured
-#define TRY_DCS 90                          // a word is 171 ms
-#define TRY_SURE 20                         // and it still has to match after this
-static __xdata uint8_t try_i, try_st;       // which tone; 0 not set yet, 1 set, 2 matched once
+// 50 CTCSS and then 104 DCS, going on at its next over from where it left off. An inverted code
+// is always some normal code's word too, so those are not tried. Timed on a TD-H8 with speech over the tones: CTCSS
+// matches after 90-130 ms, DCS within 30 once the decoder runs, the match before stays up to 45, and speech spoils a
+// match for 100 now and then, or makes one of 30. So the match is watched all the time and has to add up.
+// A DCS code often passes for 123.0 or 127.3 Hz (10 of 14 transmissions of D023N and D754N), no other tone; why is not
+// known. So after a match of these two the DCS codes come first, and then the tone again if it was none of them.
+enum { TRY_CTC = 30, TRY_DCS = 12,          // 5 ms ticks without a match before the next one
+    TRY_NEW = 48,                           // the same for the first since a silence and the first DCS: its word takes 171 ms
+    TRY_MORE = 60,                          // and once there was a match
+    TRY_SURE = 12 };                        // matched this long in all: found
+static __xdata uint8_t try_i, try_st;       // which tone; 0 to be set, the first; 1 set, the first; 2 set; 3 to be set
+static __xdata uint8_t try_e, try_m, try_c;    // ticks it was watched, how many of them it matched; 123.0 or 127.3 if in doubt
 static void tone_seek(void)
 {
-    uint16_t t = try_i < NTONES ? tones[try_i] : TONE_DCS | dcs(try_i - NTONES);
-    if (!try_st) { bk_tone_try(t); try_st = 1; stamp(&t_tone); return; }
-    if (since(&t_tone) < (try_st == 2 ? TRY_SURE : t & TONE_DCS ? TRY_DCS : TRY_CTC)) return;
+    uint16_t t = try_i < NTONES ? tones[try_i] : TONE_DCS | dcs(try_i - NTONES), n;
+    uint8_t d, k = t & TONE_DCS ? 1 : 0;
+    if (!bk_sql_open()) { try_st = 0; return; }   // a held squelch, or the station's end: the same one again
+    if (!try_st || try_st == 3) {
+        bk_tone_try(t); stamp(&t_tone); try_e = try_m = 0;
+        try_st = try_st && try_i != NTONES ? 2 : 1;
+        return;
+    }
+    n = since(&t_tone);
     stamp(&t_tone);
-    if (!bk_sql_open()) try_st = 0;         // a held squelch, or the station's end: the same one again
-    else if (bk_tone_match()) {
-        if (try_st++ == 2) { heard = t; dirty = 1; try_st = 0; bk_dtmf_on(1); }   // the tail alone from now on
-    } else { try_st = 0; if (++try_i == NTONES + NDCS) try_i = 0; }
+    d = n > 5 ? 5 : n;                      // a slow pass (the redraw as the squelch opens, 300 ms) saw it only once
+    try_e += d;
+    if (bk_tone_match() && try_e > (k ? 3 : 10)) {   // sooner it is the last one's
+        try_m += d;
+        if (try_m >= TRY_SURE) {
+            if ((t == 1230 || t == 1273) && try_c != try_i) { try_c = try_i; try_i = NTONES; try_st = 0; return; }
+            heard = t; dirty = 1; try_st = 0; bk_dtmf_on(1); return;   // the tail alone from now on
+        }
+    }
+    if (try_e < (try_m ? TRY_MORE : try_st == 1 ? TRY_NEW : k ? TRY_DCS : TRY_CTC)) return;
+    try_st = 3;                             // the next one, set at the next pass
+    if (try_i == try_c) try_c = 0;
+    if (++try_i == NTONES + NDCS) try_i = try_c;
 }
 #else
 // What tone is the station sending? The nearest standard CTCSS within 1.5 Hz, or the DCS code
@@ -1706,7 +1727,7 @@ static void retune(void)
     open = 0;
     heard = 0;
 #ifdef RF_AT1846S
-    try_i = 0;
+    try_i = try_c = 0;
 #endif
     t_hit = 0;
     dirty = 1;
@@ -2611,7 +2632,7 @@ void main(void)
     load_ch();
     tlevel = 3;                             // the flashlight starts at high
 #ifdef RF_AT1846S
-    try_i = try_st = wx_ch = tinted[0] = tinted[1] = 0;
+    try_i = try_c = try_st = wx_ch = tinted[0] = tinted[1] = 0;
 #else
     tone_n = wx_ch = tinted[0] = tinted[1] = 0;   // XDATA outlives a software reset: as at power-on
 #endif

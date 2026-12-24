@@ -675,6 +675,17 @@ def test_tone_seek_overs():                 # the first tone, the last, and one 
     assert got == 2541, (got, s)            # too short a time for all 50 from the start
 
 
+def test_tone_seek_doubt():                # a DCS code that passes for 123.0 is found as the code; a real 123.0 after the codes
+    c = boot()
+    at = symbol(FW, '_heard'); got = lambda: c.xram[at] | c.xram[at + 1] << 8
+    c.rf.dbm = lambda f: -70 if f == 14550000 else -128
+    c.rf.tone = lambda f: 1230 if c.rf.regs.get(0x4A) == 12300 else 0x8000 | 0o754
+    c.run(20_000_000, until=got); c.run(1000)
+    assert got() == 0x8000 | 0o754, got()
+    got, s = hear(boot(), 1230, 20_000_000)
+    assert got == 1230 and 8 < s < 16, (got, s)
+
+
 def test_tone_seek_dcs():                   # after the CTCSS tones; inverted, by the normal code with the same word
     got, s = hear(boot(), 0x8000 | 0o25, 30_000_000)
     assert got == 0x8000 | 0o25 and s < 25, (got, s)

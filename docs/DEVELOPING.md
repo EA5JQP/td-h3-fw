@@ -390,9 +390,11 @@ What stock H8 does, and this firmware with it (found in the emulator, then heard
   digit, 3:0 which. PTT with **side key 2** sends 1750 Hz. With side key 1 (slot B) no digits go out: it hides
   the keypad's rows.
 - **The tone a station sends** (`HEARD`) can't be measured: the AT1846S only matches the one it is set to. `tone_seek`
-  tries 50 CTCSS tones (0.3 s each) and then 104 DCS codes (0.45 s) while the station talks, and goes on at its next
-  transmission. Every inverted code is some normal code's word too, so it is shown as that one. Stock's Seek takes
-  0.57 and 0.51 s for each. Ours found every tone tried on a radio; shorter times (`TRY_CTC`, `TRY_DCS`) are untried.
+  tries 50 CTCSS tones and then 104 DCS codes while the station talks, 18 s for all, and goes on at its next
+  transmission. Every inverted code is some normal code's word too, so it is shown as that one. On a TD-H8 with speech
+  over the tones, a CTCSS tone matches after 90-130 ms and a DCS code within 30; speech drops a match for 100 ms now
+  and then. So the match is watched all the time and has to add up to 60 ms (`TRY_SURE`). A DCS code
+  often passes for 123.0 or 127.3 Hz, so after a match of these two the DCS codes are tried first.
 - **TAIL TONE**: REG_30 bit 11, which stock sets for 250 ms on letting go, sends REG_4D's tone, 55 Hz, in place of the
   channel's (134.4 Hz on DCS). REVERSE puts 180 degrees in REG_4E bits 15:14 first. Heard: REG_3A bit 3 looks for
   REG_4D's tone and REG_1C bit 8 has it, for channels with no RX tone, as on the TD-H3. The TX and flag bits are in the
